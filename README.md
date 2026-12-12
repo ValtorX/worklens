@@ -1,0 +1,76 @@
+# worklens
+
+Lean, tool-agnostic Definition-of-Done workflow for AI coding agents — built around short branch-scoped change records (`docs/work/`) and session-context-free specialized review lenses.
+
+`worklens` ships **only** `.agents/skills/` + a short `AGENTS.md` rules block. No framework runtime, no spec-chain bureaucracy, and no vendor-specific agent wrappers.
+
+## Supported Harnesses
+
+Works with harnesses that support `.agents/skills/`, `AGENTS.md`, and subagents — including **GitHub Copilot**, **Antigravity**, and **Claude**.
+
+- **`worklens` does not create, manage, or git-ignore `.claude/` or `CLAUDE.md`.**
+- **Note for Claude users:** If you set up local skill discovery via a junction, junction `.claude/skills` to `.agents/skills` (not the entire `.claude` folder, so Claude's local settings stay out of `.agents/`). Make sure whatever local setup you choose leaves `git status` clean, since `work-build` halts on unexpected untracked files (if migrating from `bmad-template`, removing its old `.git/info/exclude` block will expose any existing `.claude` junction as untracked until ignored locally). Also note that VS Code and Visual Studio 2026 (v18.5+) Copilot scan both `.agents/skills/` and `.claude/skills/` and may list skills twice.
+
+## Skills (Stage 1a)
+
+| Skill | Purpose |
+| --- | --- |
+| **`work-plan`** | Optional upfront adversarial clarification. Inspects the repo first, asks one sharp question at a time, creates `docs/work/YYYY-MM-DD-<branch-slug>/01-<slug>.md` (or numbered slices), and commits the plan locally. Never writes production code. |
+| **`work-build`** | One-shot build, verify, auto-review, auto-patch, finalize, and commit locally on the feature branch. Auto-branches off `main`/`master`/`develop` for new requests, enforces Red → Green for bugs and pre-planned DoDs, resumes cleanly from `status: blocked`, and halts only on genuine ambiguity or contract-changing decisions. |
+| **`work-review`** | Runs session-context-free read-only review lenses against the code diff (excluding `docs/work/`), verifies every finding against actual code, applies safe behavior-preserving patches, and halts only for `decision_needed` items. Uses 1 combined reviewer subagent for small low-risk diffs and 3–5 specialized lenses for non-trivial diffs. |
+
+### Review Lenses (`skills/work-review/references/`)
+
+- **Always on (non-trivial diffs):**
+  - `edge-case-claims.md` — control-flow/boundary path tracing, deletion regressions, and optional post-trace claims check
+  - `verification-gap.md` — concrete regression demonstrations verified against real test assertions
+  - `intent-simplicity.md` — request/non-goal alignment plus anti-overengineering & duplication check
+- **Conditional (diff-triggered):**
+  - `dotnet-runtime-data.md` — DI lifetimes, `CancellationToken`/async, EF Core/SQL/transactions, disposal
+  - `security-compat.md` — auth/tenant isolation, input safety, secrets/PII, wire/DTO/schema backwards compatibility
+
+## Work Record Layout (`docs/work/`)
+
+External trackers (Azure DevOps / GitHub Issues) hold the backlog. `docs/work/` holds active and completed branch-scoped change records with a chronological timeline and zero parallel-worktree merge collisions:
+
+```text
+docs/work/
+├── 2026-12-12-fix-invoice-rounding/
+│   └── 01-fix-invoice-rounding.md
+└── 2026-12-12-feat-billing-v2/
+    ├── 00-overview.md          # optional shared context for multi-item features
+    ├── 01-schema-and-model.md
+    └── 02-calculation-api.md
+```
+
+Each item uses minimal 4-field frontmatter (`id`, `type`, `status`, `created`) and four sections: **Request**, **Definition of Done**, **What Was Done & Why**, and **Verification & Review**.
+
+## Measured Instruction Footprint (Stage 1a)
+
+| Surface | Files | Lines | Bytes | Est. Tokens |
+| --- | ---: | ---: | ---: | ---: |
+| Always-on (`rules/agents-rules.md`) | 1 | 12 | 1,840 | ~460 |
+| Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 119 | 13,629 | ~3,408 |
+| Per review lens subagent (isolated, 0 bytes in main session) | 1 | 20–27 | 1,744–2,298 | ~436–575 |
+| Entire Stage 1a kit (`rules/` + `skills/`) | 10 | 280 | 26,981 | ~6,746 |
+
+## Trying Stage 1a Manually (Dogfooding)
+
+Until Stage 3 ships `worklens-sync`, copy the skills and rules directly into a test repository:
+
+```powershell
+Copy-Item -Recurse -Force "C:\Users\Valtor\Source\worklens\skills\*" ".agents\skills\"
+```
+
+Then append the contents of `rules/agents-rules.md` to your target repository's `AGENTS.md`.
+
+## Roadmap
+
+- **Stage 1a (current):** Core single-item skills (`work-plan`, `work-build` + `dotnet.md`, `work-review` + 5 lenses) and lens benchmark against historical diffs (including escaped bugs from `fix:` commits).
+- **Stage 1b:** Multi-slice batch execution (`skills/work-build/references/batch-mode.md`).
+- **Stage 2:** `azure-devops-sync` adapted for `docs/work/` (monotonic `New`/`Active`/`Resolved` states, local `ado_sync_hash`, title-match duplicate guard, BMad tag→ID backfill).
+- **Stage 3:** Zero-admin Windows `worklens-sync` bootstrapper + installer (`%USERPROFILE%\.local\PortableGit`, `%USERPROFILE%\.worklens\`, release-tag sync, versioned downgrade guard, and automatic BMad runtime migration).
+
+## License
+
+MIT License — see [`LICENSE`](LICENSE).

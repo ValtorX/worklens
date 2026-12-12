@@ -1,0 +1,12 @@
+## Shared Worklens & Engineering Standards
+
+- **Worklens updates:** Re-run `worklens-sync` to update shared skills and rules; never hand-edit inside `<!-- worklens:start ... -->` / `<!-- worklens:end -->`.
+- **Work records:** Track non-trivial requests in `docs/work/YYYY-MM-DD-<branch-slug>/01-<slug>.md` (normalized `/` to `-`, optional `00-overview.md`). External trackers (Azure DevOps / GitHub Issues) hold the backlog.
+- **Verification & review:** Run real verification checks before claiming done. Fix verified bugs caused or exposed by the current change; report unrelated pre-existing bugs in the summary and offer to file an issue rather than silently deferring or expanding scope.
+- **Git safety & hygiene:**
+  - Never run destructive git commands (`git clean`, `git reset --hard`, `git checkout .`) or force-push; use `git stash` instead.
+  - Never commit or push code, test, build, or CI changes directly to protected branches (`main`, `master`, `develop`). Strictly non-code updates (`docs/`, `README.md`, `AGENTS.md`, synced `.agents/`) may be committed and pushed directly on `main` (fall back to a feature branch if remote branch protection blocks it).
+  - Pushing feature branches is allowed. Always ask the user before opening a pull request to merge into a protected branch — and permission to open a PR is not permission to merge it.
+  - Commit messages and PR titles/descriptions must carry no AI attribution (no `Co-Authored-By` trailer for a model or agent, no model/harness name, no "Generated with ..." line).
+- **Secrets:** Never commit a secret (PAT, password, token, client secret, or connection string with credentials).
+- **Windows long paths:** Pass `git -c core.longpaths=true worktree add <path> <rev>` and set `git config core.longpaths true` inside the worktree when creating git worktrees on Windows.

@@ -22,7 +22,8 @@ Deliver a work item end-to-end in one shot: prepare, implement, verify, run `wor
 
 ## Step 2: Implement & Verify
 
-- Implement against `Request` and `Definition of Done`, preferring black-box boundary/integration tests over mock-heavy unit tests.
+- Implement against `Request` and `Definition of Done`.
+- **Test restraint:** Write the **minimum boundary/integration tests** that prove `Definition of Done` (and bug repros). Do **not** add unit tests for internal classes or mock-wired collaborators when a boundary test exercises the behavior — reserve unit tests strictly for pure, complex, self-contained algorithms with tricky edge cases. Prefer extending existing parameterized tests over creating new test methods or files.
 - **Red → Green discipline:**
   - `type: bug` (mandatory): write a failing reproduction test and observe it fail on the bug *before* editing production code, then fix until green.
   - `type: feature` with a pre-existing `work-plan` DoD: write the boundary test(s) and observe Red before implementing the core logic.

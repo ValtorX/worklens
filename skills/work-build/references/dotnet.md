@@ -2,7 +2,7 @@
 
 Loaded only in repositories containing `*.sln` or `*.csproj`.
 
-- **Boundary tests as DoD:** Prefer high-level behavioral tests (`WebApplicationFactory`, integration/API tests, or Reqnroll `.feature` scenarios if the repo already uses Reqnroll) over mock-heavy unit tests tied to internal classes. Keep internal architecture free to refactor.
+- **Boundary tests as DoD (no test sprawl):** Write the minimum high-level behavioral tests (`WebApplicationFactory`, integration/API tests, or Reqnroll `.feature` scenarios if the repo already uses Reqnroll) needed to prove the contract. Do not add mock-heavy unit tests for internal services/handlers already exercised at the boundary; reserve unit tests strictly for pure, complex algorithms/calculations, and extend `[Theory]` / `[InlineData]` cases before adding new test methods or files. Keep internal architecture free to refactor.
 - **Fast inner loop, full final gate:** Filter tests during iteration (`dotnet test --filter ...`) and run the full relevant test project/solution before finishing and after review patches.
 - **Runtime hygiene:**
   - Propagate `CancellationToken` through async call chains; never block async code with `.Result` or `.Wait()`, and avoid `async void`.

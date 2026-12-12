@@ -50,9 +50,9 @@ Each item uses minimal 4-field frontmatter (`id`, `type`, `status`, `created`) a
 | Surface | Files | Lines | Bytes | Est. Tokens |
 | --- | ---: | ---: | ---: | ---: |
 | Always-on (`rules/agents-rules.md`) | 1 | 12 | 1,840 | ~460 |
-| Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 119 | 13,731 | ~3,433 |
-| Per review lens subagent (isolated, 0 bytes in main session) | 1 | 20–27 | 1,744–2,298 | ~436–575 |
-| Entire Stage 1a kit (`rules/` + `skills/`) | 10 | 290 | 27,259 | ~6,815 |
+| Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 120 | 14,344 | ~3,586 |
+| Per review lens subagent (isolated, 0 bytes in main session) | 1 | 20–27 | 2,009–2,393 | ~503–599 |
+| Entire Stage 1a kit (`rules/` + `skills/`) | 10 | 292 | 28,525 | ~7,132 |
 
 ## Trying Stage 1a Manually (Dogfooding)
 

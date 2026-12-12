@@ -17,7 +17,7 @@ Deliver a work item end-to-end in one shot: prepare, implement, verify, run `wor
    - **Multiple pending items:** If `{skill-root}/references/batch-mode.md` exists and multiple items are targeted, follow it. Otherwise select the `blocked` item first or else the first `planned` item, finish and commit it, then stop and list remaining pending items.
 3. **Resume vs. clean-tree check:**
    - If the selected item has `status: blocked`: read `## Blocked` (step, pass, question/decision, unapplied findings), fold the user's answer into `Request` (`Clarified:`), delete `## Blocked`, keep its dirty files in place, and resume at the recorded step.
-   - If non-`blocked` and unexpected dirty files exist outside this work folder: HALT and ask the user (commit, stash, or abort). If only planned files inside this work folder are uncommitted, stage only that folder by explicit path and commit them first (`docs: plan <branch-slug>`).
+   - If non-`blocked` and unexpected dirty files exist outside this work folder: HALT and ask the user (commit, stash, or abort). If only planned files inside this work folder are uncommitted (and `docs/work/` is not git-ignored), stage only that folder by explicit path and commit them first (`docs: plan <branch-slug>`).
 4. Inspect the codebase before asking anything. **HALT only** on genuine behavioral ambiguity, contradiction, or missing prerequisite — never add an "approve plan?" checkpoint. Before halting, set `status: blocked` and write `## Blocked` (`Step`, `Open question / decision`, `Unapplied findings`).
 
 ## Step 2: Implement & Verify
@@ -46,6 +46,6 @@ Update the work file:
 ## Step 5: Commit
 
 - Refuse to commit or push code changes directly to `main`, `master`, or `develop`; never force-push.
-- Stage only this item's code, test, and `docs/work/` files by explicit path and create one concise, attribution-free local commit.
+- Stage only this item's code, test, and (when not git-ignored) `docs/work/` files by explicit path — never `git add -f` ignored paths — and create one concise, attribution-free local commit.
 - Push the feature branch when asked or when a PR is approved. Always ask the user before opening a pull request to merge into a protected branch (permission to open a PR is not permission to merge it).
 - Close with the commit hash, verification summary, any unrelated pre-existing bugs (offering to file an ADO/GitHub issue), and remaining pending items if any.

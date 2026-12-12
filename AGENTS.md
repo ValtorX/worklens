@@ -5,6 +5,8 @@ Operational rules for AI agents maintaining `ValtorX/worklens` (lean Definition-
 ## Repository structure & source of truth
 
 - Canonical skills live under `skills/` (`work-plan`, `work-build`, `work-review`) and shared rules live in `rules/agents-rules.md`.
+- **Local dogfooded skills:** `.agents/` is excluded locally via `.git/info/exclude` so the public repo stays strictly canonical with zero duplicate skill copies. Never edit `.agents/skills/` directly — edit `skills/` and re-copy into `.agents/skills/` (or re-run `worklens-sync` once Stage 3 lands).
+- **Dogfooded work records:** `docs/work/` is committed directly in this repository, providing authentic examples of `worklens` records alongside real code/doc changes.
 - Keep all skills and rules **100% project-agnostic** (no hardcoded organization names, project names, credentials, or personal emails) and **tool-neutral** (never reference host-specific tool names like `runSubagent`; rely only on `.agents/skills/` + `AGENTS.md`).
 - Keep prompts concise and progressively disclosed — do not let `skills/work-build/SKILL.md` grow into a mega-skill; push conditional mechanics into focused `references/` files loaded only when needed.
 - Never create, manage, or git-ignore `.claude/` or `CLAUDE.md`.

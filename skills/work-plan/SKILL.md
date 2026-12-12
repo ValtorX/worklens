@@ -53,4 +53,4 @@ For multi-item features, also write `00-overview.md` with the overall Request ("
 
 ## Commit the Plan
 
-Stage **only** `docs/work/YYYY-MM-DD-<branch-slug>/` by explicit path (never sweeping in unrelated edits) and create one attribution-free local commit: `docs: plan <branch-slug>`. Report the branch, created file(s), commit hash, and that `work-build` is ready to run.
+If `docs/work/` is not git-ignored (`git check-ignore -q docs/work`), stage **only** `docs/work/YYYY-MM-DD-<branch-slug>/` by explicit path (never sweeping in unrelated edits) and create one attribution-free local commit: `docs: plan <branch-slug>`. When `docs/work/` is git-ignored (`local` mode), leave it unstaged and never `git add -f`. Report the branch, created file(s), commit hash (if committed), and that `work-build` is ready to run.

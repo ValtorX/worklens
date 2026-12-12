@@ -10,7 +10,8 @@ Clarify a request into one or more crisp, falsifiable work files under `docs/wor
 ## Rules
 
 - Read `AGENTS.md` (when present) and inspect the codebase first. Never ask questions the repository already answers.
-- Ask **one question at a time** in dependency order. Challenge fuzzy terms, edge cases, failure modes, and non-goals directly — no filler praise or sycophancy.
+- Ask **one question at a time** in dependency order, offering your recommended answer with each question so the user can accept, reject, or adjust quickly.
+- Challenge fuzzy terms, edge cases, failure modes, and non-goals directly — no filler praise or sycophancy. Keep probing until every material decision and failure mode is settled (or the user says to write the plan — or decides not to build it).
 - Never write or edit production code or tests in this skill.
 - Default to **one work file** (`01-<slug>.md`). Split into `00-overview.md` + `01-..NN-` only when separate reviewable commits/PRs or human checkpoints are genuinely needed.
 

@@ -199,8 +199,8 @@ def cmd_check(repo_root: Path | None = None) -> int:
         else:
             _check_skill_dir(mig_dir, migration_skill, errors)
 
-    # Check no __pycache__ directories committed or lingering in skills/ or installer/
-    for check_dir in (root / "skills", root / "installer", root / "migration"):
+    # Check no __pycache__ directories lingering in shipped skill payloads
+    for check_dir in (root / "skills", root / "migration"):
         if check_dir.is_dir():
             for pyc in check_dir.rglob("__pycache__"):
                 if pyc.is_dir():

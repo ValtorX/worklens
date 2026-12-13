@@ -15,9 +15,9 @@ Works with harnesses that support `.agents/skills/`, `AGENTS.md`, and subagents 
 
 | Skill | Purpose |
 | --- | --- |
-| **`work-plan`** | Optional upfront adversarial clarification. Inspects the repo first, asks one sharp question at a time, creates `docs/work/YYYY-MM-DD-<branch-slug>/01-<slug>.md` (or numbered slices), and commits the plan locally. Never writes production code. |
-| **`work-build`** | One-shot build, verify, auto-review, auto-patch, finalize, and commit locally on the feature branch. Auto-branches off `main`/`master`/`develop` for new requests, enforces Red → Green for bugs and pre-planned DoDs, resumes cleanly from `status: blocked`, and halts only on genuine ambiguity or contract-changing decisions. |
-| **`work-review`** | Runs session-context-free read-only review lenses against the code diff (excluding `docs/work/`), verifies every finding against actual code, applies safe behavior-preserving patches, and halts only for `decision_needed` items. Uses 1 combined reviewer subagent for small low-risk diffs and 3–5 specialized lenses for non-trivial diffs. |
+| **`work-plan`** | Optional upfront adversarial clarification and built-in backlog management. Inspects the repo first, asks one sharp question at a time, creates `docs/work/YYYY-MM-DD-<branch-slug>/01-<slug>.md` (or numbered slices) and commits the plan locally, or saves/lists/drops/starts items in `docs/work/_backlog/`. Never writes production code. |
+| **`work-build`** | One-shot build, verify, auto-review, auto-patch, finalize, and commit locally on the feature branch. Auto-branches off `main`/`master`/`develop` for new requests or starts from a `docs/work/_backlog/` item, enforces minimal extend-first high-level testing (and Red → Green for bugs), fixes verified bugs encountered (including pre-existing ones, in separate commits when cleanly separable), resumes from `status: blocked`, and halts only on genuine ambiguity or contract-changing decisions. |
+| **`work-review`** | Runs session-context-free read-only review lenses against the code diff (excluding `docs/work/`), verifies every finding against actual code, applies safe verified fixes (including encountered older bugs), and halts only for `decision_needed` items. Uses 1 combined reviewer subagent for small low-risk diffs and 3–5 specialized lenses for non-trivial diffs. |
 | **`azure-devops-sync`** | Discovers and syncs `docs/work/YYYY-MM-DD-<branch-slug>/01-*.md` items and Human Touch Hours Story Points to Azure DevOps under explicitly confirmed parent work item(s), with monotonic `New`/`Active`/`Resolved` states, zero ADO tag pollution, local `ado_sync_hash` idempotency, title-match duplicate guard, and legacy BMad tag→ID backfill (`--backfill-bmad-tags`). |
 
 ### Review Lenses (`skills/work-review/references/`)
@@ -32,29 +32,33 @@ Works with harnesses that support `.agents/skills/`, `AGENTS.md`, and subagents 
 
 ## Work Record Layout (`docs/work/`)
 
-External trackers (Azure DevOps / GitHub Issues) hold the backlog. `docs/work/` holds active and completed branch-scoped change records with a chronological timeline and zero parallel-worktree merge collisions:
+`docs/work/_backlog/` holds unstarted (`status: open`) and blocked-on-others (`status: waiting`) items with zero external tracker dependency (Azure DevOps / GitHub Issues are optional). Active and completed work lives in branch-scoped dated folders with a chronological timeline and zero parallel-worktree merge collisions:
 
 ```text
 docs/work/
+├── _backlog/
+│   ├── export-csv.md               # status: open (unstarted)
+│   └── await-vendor-webhook.md     # status: waiting (follow-up after done work)
 ├── 2026-12-12-fix-invoice-rounding/
 │   └── 01-fix-invoice-rounding.md
 └── 2026-12-12-feat-billing-v2/
-    ├── 00-overview.md          # optional shared context for multi-item features
+    ├── 00-overview.md              # optional shared context for multi-item features
     ├── 01-schema-and-model.md
     └── 02-calculation-api.md
 ```
 
-Each item uses minimal 4-field frontmatter (`id`, `type`, `status`, `created`) and four sections: **Request**, **Definition of Done**, **What Was Done & Why**, and **Verification & Review**.
+Each branch work item uses minimal 4-field frontmatter (`id`, `type`, `status`, `created`) and four sections: **Request**, **Definition of Done**, **What Was Done & Why**, and **Verification & Review**. Starting a backlog item moves (never copies) the file from `_backlog/` into the new branch folder.
 
-## Measured Instruction Footprint (Stage 1)
+## Measured Instruction Footprint (`v0.2.0`)
 
 | Surface | Files | Lines | Bytes | Est. Tokens |
 | --- | ---: | ---: | ---: | ---: |
-| Always-on (`rules/agents-rules.md`) | 1 | 12 | 1,840 | ~460 |
-| Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 121 | 14,785 | ~3,697 |
-| Multi-slice batch add-on (`work-build/references/batch-mode.md`, loaded only for 2+ slices) | 1 | 30 | 3,474 | ~869 |
-| Per review lens subagent (isolated, 0 bytes in main session) | 1 | 20–27 | 2,009–2,393 | ~503–599 |
-| Entire Stage 1 kit (`rules/` + `skills/`) | 11 | 325 | 33,124 | ~8,281 |
+| Always-on (`rules/agents-rules.md`) | 1 | 12 | 1,938 | ~485 |
+| Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 126 | 17,427 | ~4,357 |
+| Multi-slice batch add-on (`work-build/references/batch-mode.md`, loaded only for 2+ slices) | 1 | 30 | 4,066 | ~1,017 |
+| Built-in backlog add-on (`work-plan/references/backlog.md`, loaded only when backlog is used) | 1 | 50 | 3,678 | ~920 |
+| Per review lens subagent (isolated, 0 bytes in main session) | 1 | 20–27 | 2,009–3,157 | ~503–790 |
+| Entire core kit (`rules/` + `work-plan` / `work-build` / `work-review`) | 12 | 387 | 41,571 | ~10,393 |
 
 ## Quick Start (Windows — Zero Admin Rights)
 
@@ -86,7 +90,7 @@ worklens-sync uninstall                 # cleanly remove worklens-managed files
 1. Mandatorily copies all of `_bmad/custom/` (`config.toml`, `*.user.toml`, `project/`, `policies/`) to `%USERPROFILE%\.worklens\backups\<repo>-<timestamp>\` and verifies every file's SHA-256 before removing `_bmad/`.
 2. Removes BMad-managed skills (using `_bmad/.bmad-template-state.json` when present to leave project-owned `bmad-*` skills untouched; otherwise matching `bmad*`/`bmod-*` prefixes and backing up removed skills into the external backup before deletion), preserving unmanaged project skills.
 3. Replaces `<!-- bmad-template:start/end -->` with `<!-- worklens:start vX.Y.Z -->` and unwraps `<!-- bmad:context -->` so accumulated repo docs remain intact in `AGENTS.md`.
-4. Never touches `_bmad-output/` (including `_bmad-output/.git`). Conditionally installs `.agents/skills/work-migrate-bmad/` only when `_bmad-output/` or backed-up `_bmad/custom/` exists; remove it once migration finishes.
+4. Never touches `_bmad-output/` (including `_bmad-output/.git`). Conditionally installs `.agents/skills/work-migrate-bmad/` when `_bmad-output/` or backed-up `_bmad/custom/` exists (and automatically refreshes it on subsequent `worklens-sync` runs while present, or reinstalls it via `--from-bmad`); the helper inventories all open BMad work into `docs/work/_backlog/` and dated branch folders after one confirmation, audits `AGENTS.md` rules against worklens, and removes itself once confirmed finished.
 
 ## Roadmap
 

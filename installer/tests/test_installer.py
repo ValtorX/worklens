@@ -727,6 +727,41 @@ class WorklensInstallerTests(unittest.TestCase):
                 self.assertNotIn("pending_bmad_helper", entry_after)
                 self.assertEqual(entry_after["last_bmad_backup"], saved_backup)
 
+                # Already-migrated project refreshes work-migrate-bmad on normal sync while its folder exists,
+                # does NOT reinstall it on normal sync once deleted, and DOES reinstall on explicit --from-bmad.
+                tpl_updated = tmp / "tpl-updated-helper"
+                shutil.copytree(WORKLENS_ROOT, tpl_updated, ignore=shutil.ignore_patterns(".git", ".agents", "__pycache__"))
+                updated_helper_md = tpl_updated / "migration" / "work-migrate-bmad" / "SKILL.md"
+                updated_helper_md.write_text(
+                    updated_helper_md.read_text(encoding="utf-8") + "\n<!-- refreshed-marker -->\n",
+                    encoding="utf-8",
+                )
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(tpl_updated), "--non-interactive", "--no-shim", str(resumable)]),
+                        0,
+                    )
+                self.assertIn(
+                    "<!-- refreshed-marker -->",
+                    (resumable / ".agents" / "skills" / "work-migrate-bmad" / "SKILL.md").read_text(encoding="utf-8"),
+                )
+                shutil.rmtree(resumable / ".agents" / "skills" / "work-migrate-bmad")
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(tpl_updated), "--non-interactive", "--no-shim", str(resumable)]),
+                        0,
+                    )
+                self.assertFalse((resumable / ".agents" / "skills" / "work-migrate-bmad").exists())
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(tpl_updated), "--from-bmad", "--non-interactive", "--no-shim", str(resumable)]),
+                        0,
+                    )
+                self.assertIn(
+                    "<!-- refreshed-marker -->",
+                    (resumable / ".agents" / "skills" / "work-migrate-bmad" / "SKILL.md").read_text(encoding="utf-8"),
+                )
+
     def test_doctor_update_all_and_uninstall(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_str:
             tmp = Path(tmp_str)
@@ -1080,12 +1115,18 @@ class WorklensInstallerTests(unittest.TestCase):
             with redirect_stderr(io.StringIO()):
                 self.assertEqual(wl_maintain.cmd_check(t2), 1)
 
-            # 3. Broken skill reference link & skills/retired overlap
+            # 3. Broken skill reference link (same-skill and cross-skill)
             t3 = _mutated_copy(tmp, "badlink")
             s3 = t3 / "skills" / "work-build" / "SKILL.md"
             s3.write_text(s3.read_text(encoding="utf-8") + "\nSee [missing](references/nope.md)\n", encoding="utf-8")
             with redirect_stderr(io.StringIO()):
                 self.assertEqual(wl_maintain.cmd_check(t3), 1)
+
+            t3b = _mutated_copy(tmp, "badcrosslink")
+            s3b = t3b / "skills" / "work-build" / "SKILL.md"
+            s3b.write_text(s3b.read_text(encoding="utf-8") + "\nSee [missing](../work-plan/references/nope.md)\n", encoding="utf-8")
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(wl_maintain.cmd_check(t3b), 1)
 
             # 4. Dogfood drift in references/ (not only SKILL.md)
             t4 = _mutated_copy(tmp, "drift")

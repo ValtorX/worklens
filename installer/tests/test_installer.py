@@ -1013,9 +1013,26 @@ class WorklensInstallerTests(unittest.TestCase):
                 ex_after_comm = exclude_path.read_text(encoding="utf-8")
                 self.assertIn("/.agents/skills/work-build/", ex_after_comm)
                 self.assertIn("/AGENTS.md", ex_after_comm)
-                self.assertIn("git add -f -- ", out_comm.getvalue())
+                self.assertIn(f"git -C {wl_install._quote_shell_path(wt_main.resolve())} add -f -- ", out_comm.getvalue())
                 self.assertIn(".agents/skills/work-build", out_comm.getvalue())
                 self.assertIn("AGENTS.md", out_comm.getvalue())
+
+                # 5b. Partly-tracked skill (SKILL.md tracked, references/batch-mode.md still untracked & ignored)
+                #     still appears in the git -C <target> add -f staging hint.
+                subprocess.run(
+                    ["git", "-C", str(wt_main), "add", "-f", ".agents/skills/work-build/SKILL.md"],
+                    env=env_git,
+                    check=True,
+                    capture_output=True,
+                )
+                out_part = io.StringIO()
+                with redirect_stdout(out_part):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--mode", "committed", "--non-interactive", "--no-shim", str(wt_main)]),
+                        0,
+                    )
+                self.assertIn(f"git -C {wl_install._quote_shell_path(wt_main.resolve())} add -f -- ", out_part.getvalue())
+                self.assertIn(".agents/skills/work-build", out_part.getvalue())
 
                 # 6. Switching wt_a to committed narrows /AGENTS.md out while retaining skills for wt_b (local-rules=none),
                 #    and switching the last local sibling (wt_b) to committed removes the exclude block completely.

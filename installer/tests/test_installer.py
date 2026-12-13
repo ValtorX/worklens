@@ -784,6 +784,21 @@ class WorklensInstallerTests(unittest.TestCase):
                     "<!-- refreshed-marker -->",
                     (resumable / ".agents" / "skills" / "work-migrate-bmad" / "SKILL.md").read_text(encoding="utf-8"),
                 )
+                # Residual BMad markers + live custom backup still reinstalls helper on --from-bmad after cleanup.
+                shutil.rmtree(resumable / ".agents" / "skills" / "work-migrate-bmad")
+                (resumable / "AGENTS.md").write_text(
+                    (resumable / "AGENTS.md").read_text(encoding="utf-8") + "\n<!-- bmad:context -->\nExtra.\n<!-- /bmad:context -->\n",
+                    encoding="utf-8",
+                )
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(tpl_updated), "--from-bmad", "--non-interactive", "--no-shim", str(resumable)]),
+                        0,
+                    )
+                self.assertIn(
+                    "<!-- refreshed-marker -->",
+                    (resumable / ".agents" / "skills" / "work-migrate-bmad" / "SKILL.md").read_text(encoding="utf-8"),
+                )
                 # If the external backup directory was deleted and no _bmad-output/ exists, --from-bmad does not reinstall helper.
                 shutil.rmtree(resumable / ".agents" / "skills" / "work-migrate-bmad")
                 shutil.rmtree(Path(saved_backup))

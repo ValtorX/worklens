@@ -1336,9 +1336,7 @@ def cmd_install(template_root: Path, target: Path, args: argparse.Namespace) -> 
     if migration_skill and not args.no_migrate_bmad and not helper_synced:
         existing_helper = _assert_child_within(target, skills_dst, migration_skill)
         should_refresh_helper = existing_helper.is_dir() or (
-            args.from_bmad
-            and not bmad_info["detected"]
-            and bool(bmad_info["has_bmad_output"] or live_prior_backup)
+            args.from_bmad and bool(bmad_info["has_bmad_output"] or live_prior_backup)
         )
         if should_refresh_helper:
             _install_migration_helper(

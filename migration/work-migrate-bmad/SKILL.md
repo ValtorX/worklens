@@ -32,7 +32,7 @@ Wait for the user to correct and approve the inventory table before creating, mo
 
 ## Step 3: Optional Azure DevOps ID Backfill
 
-If the repository syncs with Azure DevOps, run `azure-devops-sync`'s backfill helper against each confirmed parent work item ID before migrating so legacy `story-*` / `bmad-item-*` tags map back to `ado_work_item_id`:
+If the repository syncs with Azure DevOps **and `_bmad-output/` exists**, run `azure-devops-sync`'s backfill helper against each confirmed parent work item ID before migrating so legacy `story-*` / `bmad-item-*` tags map back to `ado_work_item_id` (if `_bmad-output/` is absent, skip directly to Step 5):
 
 ```powershell
 uv run --no-project --python 3.12 .agents\skills\azure-devops-sync\scripts\sync_work_to_ado.py `

@@ -822,6 +822,17 @@ class WorklensInstallerTests(unittest.TestCase):
             (proj / ".agents" / "skills" / "unmanaged-skill" / "SKILL.md").write_text("# Keep\n", encoding="utf-8")
 
             with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                # --help renders %USERPROFILE% cleanly without argparse ValueError.
+                help_out = io.StringIO()
+                with redirect_stdout(help_out):
+                    with self.assertRaises(SystemExit) as help_exit:
+                        wl_install.main(["--help"])
+                self.assertEqual(help_exit.exception.code, 0)
+                help_text = help_out.getvalue()
+                self.assertIn("%USERPROFILE%", help_text)
+                self.assertIn(r"%USERPROFILE%\.local\bin\worklens-sync.cmd", re.sub(r"-\s+", "-", help_text))
+                self.assertNotIn("%%USERPROFILE%%", help_text)
+
                 with redirect_stdout(io.StringIO()):
                     self.assertEqual(
                         wl_install.main(["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--non-interactive", "--no-shim", str(proj)]),
@@ -886,6 +897,239 @@ class WorklensInstallerTests(unittest.TestCase):
             self.assertTrue((proj / ".claude" / "settings.json").is_file())
             self.assertEqual((proj / "AGENTS.md").read_text(encoding="utf-8").strip(), "# App Rules")
             self.assertNotIn("worklens", (proj / ".git" / "info" / "exclude").read_text(encoding="utf-8"))
+
+    def test_linked_worktrees_exclude_guard_and_missing_worklens_reporting(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            wt_main = tmp / "wt-main"
+            wt_main.mkdir()
+            _git_init(wt_main, branch="main")
+            (wt_main / "README.md").write_text("# Demo\n", encoding="utf-8")
+            (wt_main / "packages" / "app").mkdir(parents=True)
+            (wt_main / "packages" / "app" / "index.txt").write_text("app\n", encoding="utf-8")
+            _git_commit_all(wt_main, "init")
+
+            env_git = wl_install._clean_git_env()
+            wt_a = tmp / "wt&a"  # includes shell metacharacter (&) to verify quoting in suggested command
+            wt_b = tmp / "wt-b"
+            wt_stale = tmp / "wt-stale"
+            subprocess.run(
+                ["git", "-C", str(wt_main), "worktree", "add", "-b", "feat/a", str(wt_a)],
+                env=env_git,
+                check=True,
+                capture_output=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(wt_main), "worktree", "add", "-b", "feat/b", str(wt_b)],
+                env=env_git,
+                check=True,
+                capture_output=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(wt_main), "worktree", "add", "-b", "feat/stale", str(wt_stale)],
+                env=env_git,
+                check=True,
+                capture_output=True,
+            )
+            # Delete wt_stale on disk without pruning so git marks it prunable; live checks must ignore it.
+            shutil.rmtree(wt_stale)
+
+            exclude_path = wt_main / ".git" / "info" / "exclude"
+
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                # 1. Installing in wt_main reports unsynced live siblings wt_a & wt_b (not prunable wt_stale).
+                out_main = io.StringIO()
+                with redirect_stdout(out_main):
+                    rc_main = wl_install.main(
+                        ["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--non-interactive", "--no-shim", str(wt_main)]
+                    )
+                self.assertEqual(rc_main, 0)
+                main_txt = out_main.getvalue()
+                self.assertIn(f'worklens-sync "{wt_a.resolve()}"', main_txt)
+                self.assertIn(wl_install._format_sync_cmd(wt_b.resolve()), main_txt)
+                self.assertNotIn("wt-stale", main_txt)
+
+                # 2. doctor warns about unsynced siblings but exits 0.
+                out_doc = io.StringIO()
+                with redirect_stdout(out_doc):
+                    rc_doc = wl_install.main(["--template-root", str(WORKLENS_ROOT), "doctor", str(wt_main)])
+                self.assertEqual(rc_doc, 0)
+                doc_txt = out_doc.getvalue()
+                self.assertIn("warning", doc_txt.lower())
+                self.assertIn(f'worklens-sync "{wt_a.resolve()}"', doc_txt)
+                self.assertIn(wl_install._format_sync_cmd(wt_b.resolve()), doc_txt)
+                self.assertNotIn("wt-stale", doc_txt)
+
+                # 3. Sync wt_a (local-rules=agents) and wt_b (local-rules=none); shared exclude retains /AGENTS.md.
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(
+                            ["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--local-rules", "agents", "--non-interactive", "--no-shim", str(wt_a)]
+                        ),
+                        0,
+                    )
+                    self.assertEqual(
+                        wl_install.main(
+                            ["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--local-rules", "none", "--non-interactive", "--no-shim", str(wt_b)]
+                        ),
+                        0,
+                    )
+                ex_after_b = exclude_path.read_text(encoding="utf-8")
+                self.assertIn("/.agents/skills/work-build/", ex_after_b)
+                self.assertIn("/AGENTS.md", ex_after_b)
+
+                # All live siblings synced (wt_b opted out of AGENTS.md via local-rules=none) -> doctor has zero warnings.
+                out_doc_clean = io.StringIO()
+                with redirect_stdout(out_doc_clean):
+                    self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "doctor", str(wt_main)]), 0)
+                self.assertNotIn("warning", out_doc_clean.getvalue().lower())
+                self.assertNotIn("missing worklens", out_doc_clean.getvalue().lower())
+
+                # 4. Missing AGENTS.md worklens block on wt_a triggers doctor warning (still exit 0).
+                (wt_a / "AGENTS.md").write_text("# User only\n", encoding="utf-8")
+                out_doc_agents = io.StringIO()
+                with redirect_stdout(out_doc_agents):
+                    self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "doctor", str(wt_main)]), 0)
+                self.assertIn(f'worklens-sync "{wt_a.resolve()}"', out_doc_agents.getvalue())
+                self.assertIn("AGENTS.md", out_doc_agents.getvalue())
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--local-rules", "agents", "--non-interactive", "--no-shim", str(wt_a)]),
+                        0,
+                    )
+
+                # 5. Switching wt_main to committed mode preserves shared exclude needed by wt_a & wt_b.
+                out_comm = io.StringIO()
+                with redirect_stdout(out_comm):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--mode", "committed", "--non-interactive", "--no-shim", str(wt_main)]),
+                        0,
+                    )
+                ex_after_comm = exclude_path.read_text(encoding="utf-8")
+                self.assertIn("/.agents/skills/work-build/", ex_after_comm)
+                self.assertIn("/AGENTS.md", ex_after_comm)
+
+                # 6. Switching wt_a to committed narrows /AGENTS.md out while retaining skills for wt_b (local-rules=none),
+                #    and switching the last local sibling (wt_b) to committed removes the exclude block completely.
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--mode", "committed", "--non-interactive", "--no-shim", str(wt_a)]),
+                        0,
+                    )
+                ex_after_ca = exclude_path.read_text(encoding="utf-8")
+                self.assertIn("/.agents/skills/work-build/", ex_after_ca)
+                self.assertNotIn("/AGENTS.md", ex_after_ca)
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--mode", "committed", "--non-interactive", "--no-shim", str(wt_b)]),
+                        0,
+                    )
+                self.assertNotIn("worklens", exclude_path.read_text(encoding="utf-8"))
+
+                # 7. Restore wt_a (local, agents) and wt_b (local, none); uninstalling wt_a narrows /AGENTS.md out while
+                #    keeping skills for wt_b. Then commit wt_main's committed-mode files, switch wt_b to local-rules=agents,
+                #    and wipe registry.json:
+                #    - wt_main (with tracked skills) still infers committed mode even though shared exclude exists.
+                #    - Re-installing & uninstalling wt_a retains both skills and /AGENTS.md via unregistered disk fallback on wt_b.
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--local-rules", "agents", "--non-interactive", "--no-shim", str(wt_a)]),
+                        0,
+                    )
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--local-rules", "none", "--non-interactive", "--no-shim", str(wt_b)]),
+                        0,
+                    )
+                    self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "uninstall", str(wt_a)]), 0)
+                ex_after_ua = exclude_path.read_text(encoding="utf-8")
+                self.assertIn("/.agents/skills/work-build/", ex_after_ua)
+                self.assertNotIn("/AGENTS.md", ex_after_ua)
+
+                subprocess.run(
+                    ["git", "-C", str(wt_main), "add", "-f", ".agents", "AGENTS.md"],
+                    env=env_git,
+                    check=True,
+                    capture_output=True,
+                )
+                subprocess.run(
+                    ["git", "-C", str(wt_main), "commit", "-m", "commit worklens"],
+                    env=env_git,
+                    check=True,
+                    capture_output=True,
+                )
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--local-rules", "agents", "--non-interactive", "--no-shim", str(wt_b)]),
+                        0,
+                    )
+                (tmp / ".worklens" / "registry.json").unlink()
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--non-interactive", "--no-shim", str(wt_main)]),
+                        0,
+                    )
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--local-rules", "none", "--non-interactive", "--no-shim", str(wt_a)]),
+                        0,
+                    )
+                    self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "uninstall", str(wt_a)]), 0)
+                reg_after_infer = json.loads((tmp / ".worklens" / "registry.json").read_text(encoding="utf-8"))
+                self.assertEqual(reg_after_infer["projects"][str(wt_main.resolve())]["mode"], "committed")
+                ex_after_disk = exclude_path.read_text(encoding="utf-8")
+                self.assertIn("/.agents/skills/work-build/", ex_after_disk)
+                self.assertIn("/AGENTS.md", ex_after_disk)
+
+                # 8. Uninstalling the last local-mode sibling (wt_b) removes the root worklens exclude block completely
+                #    (ignoring wt_main's tracked skills and tracked AGENTS.md).
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "uninstall", str(wt_b)]), 0)
+                self.assertNotIn("worklens", exclude_path.read_text(encoding="utf-8"))
+
+                # 9. Monorepo subdir prefix mapping across linked worktrees preserves [packages/app] exclude until last sibling uninstalls.
+                sub_main = wt_main / "packages" / "app"
+                sub_b = wt_b / "packages" / "app"
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--non-interactive", "--no-shim", str(sub_main)]),
+                        0,
+                    )
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--non-interactive", "--no-shim", str(sub_b)]),
+                        0,
+                    )
+                    self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "uninstall", str(sub_main)]), 0)
+                self.assertIn("/packages/app/.agents/skills/work-build/", exclude_path.read_text(encoding="utf-8"))
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "uninstall", str(sub_b)]), 0)
+                self.assertNotIn("/packages/app/", exclude_path.read_text(encoding="utf-8"))
+
+                # 10. Committed-only repo with no existing exclude block never creates a worklens exclude block
+                #     on committed install or uninstall, and tolerates non-UTF-8 AGENTS.md in a sibling worktree.
+                comm_main = tmp / "comm-main"
+                comm_main.mkdir()
+                _git_init(comm_main, branch="main")
+                (comm_main / "README.md").write_text("# Comm\n", encoding="utf-8")
+                _git_commit_all(comm_main, "init")
+                comm_sib = tmp / "comm-sib"
+                subprocess.run(
+                    ["git", "-C", str(comm_main), "worktree", "add", "-b", "feat/sib", str(comm_sib)],
+                    env=env_git,
+                    check=True,
+                    capture_output=True,
+                )
+                # Place uncommitted skills + non-UTF-8 AGENTS.md in unregistered comm_sib.
+                (comm_sib / ".agents" / "skills" / "work-build").mkdir(parents=True)
+                (comm_sib / ".agents" / "skills" / "work-build" / "SKILL.md").write_text("# Uncommitted\n", encoding="utf-8")
+                (comm_sib / "AGENTS.md").write_bytes(b"\xff\xfeinvalid-utf8")
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--mode", "committed", "--non-interactive", "--no-shim", str(comm_main)]),
+                        0,
+                    )
+                    self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "doctor", str(comm_main)]), 0)
+                    self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "uninstall", str(comm_main)]), 0)
+                comm_ex = comm_main / ".git" / "info" / "exclude"
+                self.assertNotIn("worklens", comm_ex.read_text(encoding="utf-8") if comm_ex.is_file() else "")
 
     @unittest.skipUnless(sys.platform == "win32", "Windows cmd.exe bootstrapper tests")
     def test_bootstrapper_cmd_help_release_tag_ref_and_pgit_guard(self) -> None:
@@ -972,6 +1216,19 @@ class WorklensInstallerTests(unittest.TestCase):
             self.assertNotIn(b"\n", shim_bytes.replace(b"\r\n", b""))
             self.assertFalse((dl_cwd / "AGENTS.md").exists())
             self.assertFalse((dl_cwd / ".agents").exists())
+
+            # Warm-cache --help fast-path delegates to install.py --help and renders %USERPROFILE% without ValueError.
+            proc_warm_help = subprocess.run(
+                ["cmd.exe", "/c", str(shim_path), "--help"],
+                capture_output=True,
+                text=True,
+                env={**env, "WORKLENS_LOCAL_REPO": str(WORKLENS_ROOT)},
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(proc_warm_help.returncode, 0, msg=proc_warm_help.stdout + "\n" + proc_warm_help.stderr)
+            self.assertIn("%USERPROFILE%", proc_warm_help.stdout)
+            self.assertNotIn("%%USERPROFILE%%", proc_warm_help.stdout)
 
             # Installed shim with zero args skips v0.2.0-rc.1 and picks latest stable tag (v0.2.0+build.5 > v0.1.0),
             # even when CWD path contains an ampersand (&). Let's first test a prerelease-only-newer remote picks v0.1.0!

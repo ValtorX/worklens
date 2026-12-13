@@ -17,7 +17,7 @@ Use this skill when the user asks to discover unsynced worklens work items, sync
 - Pass `--points-default 0.5` on creation syncs unless item-specific estimates (`--points`, `--points-file`, or embedded estimates) are supplied. Use `--points-only` when the user only wants to update Story Points on existing children.
 - Never alter `Closed`, `Removed`, or `Done` items' state, and never move `System.State` backwards (`planned -> New`, `blocked -> Active`, `done -> Resolved`).
 - Never silently create duplicates: if an unlinked item matches an existing child under the confirmed parent by normalized title, the script halts; pass `--link-existing` only after confirming with the user that it is the same item.
-- Never commit automatically. When live sync updates `docs/work/` YAML frontmatter, report the modified files so the user/agent commits them cleanly on the feature branch (or directly on `main` if only non-code docs changed).
+- Never commit automatically. When live sync updates `docs/work/` YAML frontmatter, report the modified files so the user/agent commits them cleanly in the repo that owns `docs/work/`: on the outer feature branch (or directly on `main` if only non-code docs changed), or inside `docs/work/` on its current branch by explicit path when `docs/work/` is git-ignored by the outer repo and is its own Git checkout (`git -C docs/work rev-parse --show-toplevel` differs from outer root; HALT if `docs/work/` is on a detached HEAD, never create/switch branches there, and never `git add -f` in the outer repo).
 
 ## Auto-detection & selection
 

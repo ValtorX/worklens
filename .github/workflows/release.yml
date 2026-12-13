@@ -1,0 +1,135 @@
+name: CI & Release Bootstrapper
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Validate manifest, skills, rules, and bootstrap pins
+        shell: pwsh
+        run: uv run --no-project --python 3.12 installer/maintain.py check
+
+      - name: Run installer & bootstrapper tests
+        shell: pwsh
+        run: uv run --no-project --python 3.12 -m unittest discover -s installer/tests -v
+
+      - name: Run azure-devops-sync tests
+        shell: pwsh
+        run: uv run --no-project --python 3.12 -m unittest discover -s skills/azure-devops-sync/scripts/tests -v
+
+  release:
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Package CRLF worklens-sync.cmd and release notes
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          $script = @'
+          import hashlib, os, sys, textwrap, tomllib
+          from pathlib import Path
+
+          tag = os.environ["TAG"]
+          repo = os.environ["REPO"]
+          manifest = tomllib.loads(Path("manifest.toml").read_text(encoding="utf-8-sig"))
+          expected_tag = f"v{manifest['repo']['version']}"
+          if tag != expected_tag:
+              print(f"ERROR: git tag '{tag}' does not match manifest.toml version '{expected_tag}'", file=sys.stderr)
+              raise SystemExit(1)
+
+          dist = Path("dist")
+          dist.mkdir(exist_ok=True)
+
+          # Normalize to CRLF so cmd.exe goto labels work reliably on Windows
+          raw = Path("bootstrap/worklens-sync.cmd").read_text(encoding="utf-8-sig")
+          crlf = raw.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
+          out_cmd = dist / "worklens-sync.cmd"
+          out_cmd.write_bytes(crlf.encode("utf-8"))
+
+          digest = hashlib.sha256(out_cmd.read_bytes()).hexdigest()
+          (dist / "worklens-sync.cmd.sha256").write_text(f"{digest}  worklens-sync.cmd\n", encoding="utf-8")
+
+          tc = manifest.get("toolchain", {})
+          download_url = f"https://github.com/{repo}/releases/download/{tag}/worklens-sync.cmd"
+          notes = textwrap.dedent(f"""\
+              ## Windows Quick Start
+
+              1. Bootstrap once from anywhere (installs `uv`, PortableGit if needed, Python {tc.get("python_version", "3.12")}, the `worklens` cache in `%USERPROFILE%\\.worklens`, and `worklens-sync` onto your user `PATH` without modifying your current folder):
+
+              **Command Prompt (`cmd`):**
+              ```cmd
+              curl.exe -fsSLo "%TEMP%\\worklens-sync.cmd" {download_url} && "%TEMP%\\worklens-sync.cmd"
+              ```
+
+              **PowerShell:**
+              ```powershell
+              curl.exe -fsSLo "$env:TEMP\\worklens-sync.cmd" {download_url}; if ($LASTEXITCODE -eq 0) {{ & "$env:TEMP\\worklens-sync.cmd" }}
+              ```
+
+              2. Open a new terminal, `cd` into your project folder, and run:
+              ```cmd
+              worklens-sync
+              ```
+
+              Or download **`worklens-sync.cmd`** directly from the Assets below to inspect it before running.
+
+              ## Pinned toolchain at `{tag}`
+
+              - **worklens:** `{tag}`
+              - **uv:** `{tc.get("uv_version", "unknown")}`
+              - **Python (via uv):** `{tc.get("python_version", "unknown")}`
+              - **PortableGit:** `{tc.get("portable_git_version", "unknown")}`
+
+              ## Checksum (SHA-256)
+
+              ```text
+              {digest}  worklens-sync.cmd
+              ```
+          """)
+          (dist / "release-notes.md").write_text(notes, encoding="utf-8")
+          '@
+          $script | uv run --no-project --python 3.12 python -
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$env:TAG" `
+            dist/worklens-sync.cmd `
+            dist/worklens-sync.cmd.sha256 `
+            --title "$env:TAG" `
+            --notes-file dist/release-notes.md `
+            --verify-tag

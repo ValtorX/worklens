@@ -316,7 +316,7 @@ if defined WORKLENS_REF goto :checkout_explicit_ref
 
 set "LATEST_TAG="
 for /f "delims=" %%T in ('""%%WL_GIT_EXE%%" -C "%%REPO_DIR%%" -c versionsort.suffix=- tag -l "v[0-9]*.[0-9]*.[0-9]*" --sort=-v:refname" 2^>nul') do (
-    if not defined LATEST_TAG set "LATEST_TAG=%%T"
+    if not defined LATEST_TAG call :accept_stable_tag "%%T"
 )
 if not defined LATEST_TAG goto :checkout_main_fallback
 
@@ -496,6 +496,11 @@ if "!TTS_VAL:~-1!"=="\" if not "!TTS_VAL!"=="\" if not "!TTS_VAL:~-2!"==":\" (
 for /f "delims=" %%V in ("!TTS_VAL!") do endlocal & set "%TTS_VAR%=%%V" & goto :eof
 endlocal & goto :eof
 
+:accept_stable_tag
+set "AST_TAG=%~1"
+if "%AST_TAG:-=%"=="%AST_TAG%" set "LATEST_TAG=%AST_TAG%"
+goto :eof
+
 rem ----------------------------------------------------------------------------
 rem Helper: Validate git ref/tag name against safe allowlist (blocks injection & leading -)
 rem ----------------------------------------------------------------------------
@@ -503,7 +508,7 @@ rem ----------------------------------------------------------------------------
 set "VGR_VAR=%~1"
 "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
   "$v = [Environment]::GetEnvironmentVariable($env:VGR_VAR);" ^
-  "if (-not $v -or $v.StartsWith('-') -or $v -notmatch '^[0-9A-Za-z._/-]+$' -or $v.Contains('..')) {" ^
+  "if (-not $v -or $v.StartsWith('-') -or $v -notmatch '^[0-9A-Za-z._/+-]+$' -or $v.Contains('..')) {" ^
   "  Write-Error \"Invalid git ref/tag name: $v\"; exit 1" ^
   "}"
 if errorlevel 1 (
@@ -559,9 +564,9 @@ if not exist "%CPDS_DIR%" exit /b 0
 if not exist "%CPDS_DIR%\." goto :check_pgit_dest_unsafe
 if exist "%CPDS_DIR%\.worklens-portablegit" exit /b 0
 if exist "%CPDS_DIR%\.bmad-portablegit" exit /b 0
-set "CPDS_HAS_ITEMS=0"
-dir /a /b "%CPDS_DIR%" 2>nul | "%SYS32%\findstr.exe" /r "." >nul && set "CPDS_HAS_ITEMS=1"
-if "%CPDS_HAS_ITEMS%"=="0" exit /b 0
+"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
+  "try { $items = @([System.IO.Directory]::EnumerateFileSystemEntries($env:CPDS_DIR)); if ($items.Count -eq 0) { exit 0 } else { exit 1 } } catch { exit 1 }"
+if not errorlevel 1 exit /b 0
 :check_pgit_dest_unsafe
 echo [worklens] ERROR: "%CPDS_DIR%" already exists and contains unmanaged files. 1>&2
 echo [worklens] Choose an absent or dedicated directory for WORKLENS_PORTABLE_GIT_DIR and re-run worklens-sync. 1>&2

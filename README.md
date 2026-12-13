@@ -80,7 +80,7 @@ worklens-sync uninstall                 # cleanly remove worklens-managed files
 `worklens-sync` automatically detects existing BMad installations (`_bmad/`, BMad skills, `<!-- bmad-template:start -->`, `<!-- bmad:context -->`, legacy exclude/instructions) and prompts interactively to migrate (or runs non-interactively with `--from-bmad`):
 
 1. Mandatorily copies all of `_bmad/custom/` (`config.toml`, `*.user.toml`, `project/`, `policies/`) to `%USERPROFILE%\.worklens\backups\<repo>-<timestamp>\` and verifies every file's SHA-256 before removing `_bmad/`.
-2. Removes only BMad-managed skills (`bmad*`, `bmod-*`), preserving unmanaged project skills.
+2. Removes BMad-managed skills (using `_bmad/.bmad-template-state.json` when present to leave project-owned `bmad-*` skills untouched; otherwise matching `bmad*`/`bmod-*` prefixes and backing up removed skills into the external backup before deletion), preserving unmanaged project skills.
 3. Replaces `<!-- bmad-template:start/end -->` with `<!-- worklens:start vX.Y.Z -->` and unwraps `<!-- bmad:context -->` so accumulated repo docs remain intact in `AGENTS.md`.
 4. Never touches `_bmad-output/` (including `_bmad-output/.git`). Conditionally installs `.agents/skills/work-migrate-bmad/` only when `_bmad-output/` or backed-up `_bmad/custom/` exists; remove it once migration finishes.
 

@@ -26,7 +26,7 @@ Works with harnesses that support `.agents/skills/`, `AGENTS.md`, and subagents 
   - `verification-gap.md` — concrete regression demonstrations verified against real test assertions
   - `intent-simplicity.md` — request/non-goal alignment plus anti-overengineering & duplication check
 - **Conditional (diff-triggered):**
-  - `dotnet-runtime-data.md` — DI lifetimes, `CancellationToken`/async, EF Core/SQL/transactions, disposal
+  - `runtime-concurrency-data.md` — async/threading/locks, transactions/rollback/N+1, resource/pool lifetimes, plus `.NET` DI/EF Core specifics
   - `security-compat.md` — auth/tenant isolation, input safety, secrets/PII, wire/DTO/schema backwards compatibility
 
 ## Work Record Layout (`docs/work/`)
@@ -50,9 +50,9 @@ Each item uses minimal 4-field frontmatter (`id`, `type`, `status`, `created`) a
 | Surface | Files | Lines | Bytes | Est. Tokens |
 | --- | ---: | ---: | ---: | ---: |
 | Always-on (`rules/agents-rules.md`) | 1 | 12 | 1,840 | ~460 |
-| Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 120 | 14,344 | ~3,586 |
+| Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 121 | 14,785 | ~3,697 |
 | Per review lens subagent (isolated, 0 bytes in main session) | 1 | 20–27 | 2,009–2,393 | ~503–599 |
-| Entire Stage 1a kit (`rules/` + `skills/`) | 10 | 293 | 28,770 | ~7,193 |
+| Entire Stage 1a kit (`rules/` + `skills/`) | 10 | 295 | 29,650 | ~7,413 |
 
 ## Trying Stage 1a Manually (Dogfooding)
 

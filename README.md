@@ -11,13 +11,14 @@ Works with harnesses that support `.agents/skills/`, `AGENTS.md`, and subagents 
 - **`worklens` does not create, manage, or git-ignore `.claude/` or `CLAUDE.md`.**
 - **Note for Claude users:** If you set up local skill discovery via a junction, junction `.claude/skills` to `.agents/skills` (not the entire `.claude` folder, so Claude's local settings stay out of `.agents/`). Make sure whatever local setup you choose leaves `git status` clean, since `work-build` halts on unexpected untracked files (if migrating from `bmad-template`, removing its old `.git/info/exclude` block will expose any existing `.claude` junction as untracked until ignored locally). Also note that VS Code and Visual Studio 2026 (v18.5+) Copilot scan both `.agents/skills/` and `.claude/skills/` and may list skills twice.
 
-## Skills (Stage 1a)
+## Skills
 
 | Skill | Purpose |
 | --- | --- |
 | **`work-plan`** | Optional upfront adversarial clarification. Inspects the repo first, asks one sharp question at a time, creates `docs/work/YYYY-MM-DD-<branch-slug>/01-<slug>.md` (or numbered slices), and commits the plan locally. Never writes production code. |
 | **`work-build`** | One-shot build, verify, auto-review, auto-patch, finalize, and commit locally on the feature branch. Auto-branches off `main`/`master`/`develop` for new requests, enforces Red → Green for bugs and pre-planned DoDs, resumes cleanly from `status: blocked`, and halts only on genuine ambiguity or contract-changing decisions. |
 | **`work-review`** | Runs session-context-free read-only review lenses against the code diff (excluding `docs/work/`), verifies every finding against actual code, applies safe behavior-preserving patches, and halts only for `decision_needed` items. Uses 1 combined reviewer subagent for small low-risk diffs and 3–5 specialized lenses for non-trivial diffs. |
+| **`azure-devops-sync`** | Discovers and syncs `docs/work/YYYY-MM-DD-<branch-slug>/01-*.md` items and Human Touch Hours Story Points to Azure DevOps under explicitly confirmed parent work item(s), with monotonic `New`/`Active`/`Resolved` states, zero ADO tag pollution, local `ado_sync_hash` idempotency, title-match duplicate guard, and legacy BMad tag→ID backfill (`--backfill-bmad-tags`). |
 
 ### Review Lenses (`skills/work-review/references/`)
 
@@ -68,8 +69,8 @@ Then append the contents of `rules/agents-rules.md` to your target repository's 
 ## Roadmap
 
 - **Stage 1a & 1b (complete):** Core skills (`work-plan`, `work-build` + `dotnet.md` + `batch-mode.md`, `work-review` + 5 lenses), dogfooded end-to-end on real multi-subsystem work.
-- **Stage 2 (in progress):** `azure-devops-sync` adapted for `docs/work/` (monotonic `New`/`Active`/`Resolved` states, local `ado_sync_hash`, title-match duplicate guard, BMad tag→ID backfill).
-- **Stage 3:** Zero-admin Windows `worklens-sync` bootstrapper + installer (`%USERPROFILE%\.local\PortableGit`, `%USERPROFILE%\.worklens\`, release-tag sync, versioned downgrade guard, and automatic BMad runtime migration).
+- **Stage 2 (complete):** `azure-devops-sync` adapted for `docs/work/` (monotonic `New`/`Active`/`Resolved` states, local `ado_sync_hash`, title-match duplicate guard, BMad tag→ID backfill, 12/12 stdlib unit tests).
+- **Stage 3 (next):** Zero-admin Windows `worklens-sync` bootstrapper + installer (`%USERPROFILE%\.local\PortableGit`, `%USERPROFILE%\.worklens\`, release-tag sync, versioned downgrade guard, and automatic BMad runtime migration).
 
 ## License
 

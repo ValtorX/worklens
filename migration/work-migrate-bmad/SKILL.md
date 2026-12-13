@@ -1,38 +1,74 @@
 ---
 name: work-migrate-bmad
-description: One-time migration helper installed only when worklens-sync migrates a BMad repository. Distills backed-up _bmad/custom/ rules into AGENTS.md, guides ADO ID backfill, migrates in-progress branched work to docs/work/, and self-cleans when finished.
+description: One-time migration helper installed when worklens-sync migrates a BMad repository (and refreshed on sync while present). Inventories all open BMad work against git, migrates approved items to docs/work/ and docs/work/_backlog/, audits AGENTS.md rules against worklens, guides optional ADO ID backfill, and self-cleans after verification.
 ---
 
 # Migrate Legacy BMad Content to `worklens`
 
-Use this temporary helper after `worklens-sync --from-bmad` has migrated the runtime (removed `_bmad/` after a verified backup, replaced BMad skills, unwrapped `<!-- bmad:context -->` in `AGENTS.md`, and left `_bmad-output/` untouched).
+Use this temporary helper after `worklens-sync --from-bmad` has migrated the runtime (removed `_bmad/` after a verified external backup, replaced BMad skills, unwrapped `<!-- bmad:context -->` in `AGENTS.md`, and left `_bmad-output/` untouched).
 
-## Workflow
+**Safety invariant:** Leave `_bmad-output/` read-only unless the user explicitly agrees to a change there, and never delete `_bmad-output/`.
 
-1. **Locate the external backup and legacy artifacts:**
-   - Find the verified backup of `_bmad/custom/` created by `worklens-sync` under `%USERPROFILE%\.worklens\backups\<repo>-<timestamp>\custom\` (also recorded as `last_bmad_backup` in `%USERPROFILE%\.worklens\registry.json`, or run `worklens-sync doctor`).
-   - Inspect `_bmad-output/` (read-only). Note whether `_bmad-output/.git` exists as a separate nested repository.
+## Step 1: Read-Only Inventory (Write Nothing Yet)
 
-2. **Distill project rules into `AGENTS.md`:**
-   - Read backed-up `project/*.toml` and `policies/*.md` files.
-   - Distill only genuinely valuable, repo-specific engineering/domain rules into `AGENTS.md` **outside** `<!-- worklens:start ... -->` / `<!-- worklens:end -->`.
-   - Drop BMad workflow ceremony overrides (template bindings, agent persona tweaks, step hooks).
-   - Never copy personal `*.user.toml` or `config.toml` preferences into tracked git files.
+1. **Locate backup & storage layout:**
+   - Find the verified `_bmad/custom/` backup under `%USERPROFILE%\.worklens\backups\<repo>-<timestamp>\custom\` (also recorded as `last_bmad_backup` in `%USERPROFILE%\.worklens\registry.json`, or shown by `worklens-sync doctor`).
+   - Inspect `_bmad-output/` read-only and check whether `_bmad-output/.git` is a nested repository or worktree.
+   - Determine whether `docs/work/` is committed, git-ignored (`git check-ignore -q docs/work`), or a symlink/nested repo, and whether the repository where `docs/work/` will be committed is **public**.
+   - Check `git worktree list` for linked worktrees that carry their own older `AGENTS.md` or BMad references (report them; **never** edit other worktrees, as another agent may be working there).
+2. **Read every BMad status source before judging:**
+   - Initiatives, epics, stories, and all `tickets.toml` files — including stories that exist *only* as entries in `tickets.toml` with no separate Markdown file.
+   - Matching `*-plan.md` files (real status often lives there — e.g. `done`, `built`, `dropped`, `complete`, `measured` — rather than in the ticket file).
+   - Loose backlog items with `id` in frontmatter, `deferred-work.md`, retrospective action items, trailing `"waiting on ..."` notes in done items, and epics whose stories are done but which were never closed or merged.
+   - Cross-check all items against git: local/remote branches, open pull requests (when `gh` or a tracker CLI is available), and commits (a missing plan file can mean not started *or* stale records).
+3. **Present one confirmation table:**
+   - Show one table: **Item | State | Evidence | Proposed Destination**.
+   - List unclear items separately with one focused question each.
+   - State clearly where `docs/work/` will be stored (committed, ignored, or linked), and **warn explicitly** if private notes would be written into a **public** repository.
 
-3. **Backfill Azure DevOps IDs (if the repo uses ADO):**
-   - Before migrating or archiving `_bmad-output/`, run `azure-devops-sync`'s backfill helper against each confirmed parent work item ID so legacy `story-*` / `bmad-item-*` tags map back to `ado_work_item_id`:
-     ```powershell
-     uv run --no-project --python 3.12 .agents\skills\azure-devops-sync\scripts\sync_work_to_ado.py `
-       --backfill-bmad-tags --parent-id <ID> --bmad-store _bmad-output --dry-run
-     ```
-   - Confirm with the user before applying without `--dry-run`.
+## Step 2: One User Confirmation
 
-4. **Migrate ONLY in-progress work with an existing branch:**
-   - `worklens` treats external trackers (Azure DevOps / GitHub Issues) as the backlog.
-   - Migrate **only** in-progress BMad items that already have an active feature branch into `docs/work/YYYY-MM-DD-<branch-slug>/01-<slug>.md` (carrying over `ado_work_item_id`, `ado_url`, and `ado_parent_id` in YAML frontmatter).
-   - **Do not** invent fake branch folders for unstarted backlog items or completed historical epics: sync unstarted items to ADO (or leave them archived in `_bmad-output/`).
-   - Leave `_bmad-output/` untouched until the user explicitly chooses to archive or delete it.
+Wait for the user to correct and approve the inventory table before creating, moving, or editing any file.
 
-5. **Self-clean when finished:**
-   - Summarize what was distilled into `AGENTS.md`, which ADO IDs were backfilled, and which in-progress items were migrated.
-   - After user confirmation, delete `.agents/skills/work-migrate-bmad/` so this one-time helper does not linger in the repository. Leave the external `%USERPROFILE%\.worklens\backups\` copy intact until the user chooses to remove it.
+## Step 3: Optional Azure DevOps ID Backfill
+
+If the repository syncs with Azure DevOps, run `azure-devops-sync`'s backfill helper against each confirmed parent work item ID before migrating so legacy `story-*` / `bmad-item-*` tags map back to `ado_work_item_id`:
+
+```powershell
+uv run --no-project --python 3.12 .agents\skills\azure-devops-sync\scripts\sync_work_to_ado.py `
+  --backfill-bmad-tags --parent-id <ID> --bmad-store _bmad-output --dry-run
+```
+
+Confirm with the user before applying without `--dry-run`.
+
+## Step 4: Migrate Approved Open Work (Idempotent)
+
+Route each approved item by state:
+
+| State | Destination |
+| --- | --- |
+| Not started | `docs/work/_backlog/<slug>.md` (`status: open`), one file each |
+| In progress, with a branch | `docs/work/YYYY-MM-DD-<branch-slug>/NN-<slug>.md` (`status: planned`), holding only what remains |
+| Built, waiting on someone else | `docs/work/_backlog/<slug>.md` (`status: waiting`, with `Waiting on:` stating who/what it waits on and what to do after) |
+| Done or dropped | Stays in the `_bmad-output/` archive |
+
+- Follow the work-record format (`work-plan`) and backlog format (`.agents/skills/work-plan/references/backlog.md`).
+- Each migrated item must carry its goal, acceptance criteria, known facts, and the path/link to the original `_bmad-output/` record so it can be picked up without consulting the archive. Preserve `ado_work_item_id`, `ado_url`, and `ado_parent_id` in frontmatter if present. Omit secrets and personal data.
+- **Safe to run again:** Before creating a file, check existing `docs/work/_backlog/` and `docs/work/YYYY-MM-DD-*/` files (by slug, title, or source-record link) so re-runs never create duplicates. Output an old-item → new-location mapping.
+- Stage any committed records only by explicit path in the repository that owns `docs/work/` (never `git add -f` ignored paths).
+
+## Step 5: Audit Rules & `AGENTS.md`
+
+Compare all backed-up `project/*.toml` and `policies/*.md` files **and all of `AGENTS.md` outside `<!-- worklens:start ... -->` / `<!-- worklens:end -->`** against the active worklens rules inside the managed block. Show three explicit lists:
+
+1. **Rules to keep** — valuable repo-specific engineering/domain rules not covered by worklens.
+2. **Rules that contradict worklens** — e.g., an older push/commit or workflow rule conflicting with the managed block.
+3. **Rules that worklens drops or changes** — former BMad policies the project relied on that differ from worklens defaults.
+
+Let the user decide on lists 2 and 3, then edit `AGENTS.md` outside the managed block. Drop BMad workflow ceremony overrides and never copy personal `*.user.toml` or `config.toml` preferences into tracked files.
+
+## Step 6: Verify Before Self-Removing
+
+1. Confirm every approved open item from Step 1 has a destination in `docs/work/` or `docs/work/_backlog/`.
+2. Search outside `_bmad-output/` (`AGENTS.md`, `README.md`, scripts, CI/docs) for remaining references to `_bmad/`, removed `bmad-*` skills, or BMad scripts, and report anything left plus any linked worktrees whose `AGENTS.md` still needs manual attention.
+3. Only after explicit user confirmation, delete `.agents/skills/work-migrate-bmad/` so this temporary helper does not linger (leaving `_bmad-output/` and `%USERPROFILE%\.worklens\backups\` intact).

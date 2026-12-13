@@ -1305,15 +1305,17 @@ def cmd_install(template_root: Path, target: Path, args: argparse.Namespace) -> 
     # Resume pending migration helper installation if an earlier migration failed after deleting _bmad/
     prior_reg = get_registered_project(registry_path, target)
     resumed_helper = False
+    helper_synced = False
+    prior_backup = str(prior_reg["last_bmad_backup"]) if (prior_reg and prior_reg.get("last_bmad_backup")) else None
     if prior_reg and prior_reg.get("pending_bmad_helper") and not args.no_migrate_bmad:
-        prior_backup = prior_reg.get("last_bmad_backup")
         _install_migration_helper(
             target,
             template_root,
             migration_skill,
-            backup_dir=str(prior_backup) if prior_backup else None,
+            backup_dir=prior_backup,
         )
         resumed_helper = True
+        helper_synced = True
 
     if not args.no_shim:
         install_shim(template_root)
@@ -1323,6 +1325,23 @@ def cmd_install(template_root: Path, target: Path, args: argparse.Namespace) -> 
     skills_dst.mkdir(parents=True, exist_ok=True)
     for skill in skills:
         sync_directory(template_root / "skills" / skill, _assert_child_within(target, skills_dst, skill))
+
+    # 1b. Refresh an already-installed migration helper on sync (or reinstall on explicit --from-bmad
+    #     for already-migrated repos that still have _bmad-output/ or a recorded backup).
+    if migration_skill and not args.no_migrate_bmad and not helper_synced:
+        existing_helper = _assert_child_within(target, skills_dst, migration_skill)
+        should_refresh_helper = existing_helper.is_dir() or (
+            args.from_bmad
+            and not bmad_info["detected"]
+            and bool(bmad_info["has_bmad_output"] or prior_backup)
+        )
+        if should_refresh_helper:
+            _install_migration_helper(
+                target,
+                template_root,
+                migration_skill,
+                backup_dir=backup_dir or prior_backup,
+            )
 
     # 2. Remove retired skills listed in manifest.toml
     removed_retired: list[str] = []

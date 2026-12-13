@@ -22,32 +22,37 @@ Deliver a work item end-to-end in one shot: prepare, implement, verify, run `wor
 
 ## Step 2: Implement & Verify
 
-- Implement against `Request` and `Definition of Done`.
-- **Test restraint:** Write the **minimum boundary/integration tests** that prove `Definition of Done` (and bug repros). Do **not** add unit tests for internal classes or mock-wired collaborators when a boundary test exercises the behavior — reserve unit tests strictly for pure, complex, self-contained algorithms with tricky edge cases. Prefer extending existing parameterized tests over creating new test methods or files.
-- **Red → Green discipline:**
-  - `type: bug` (mandatory): write a failing reproduction test and observe it fail on the bug *before* editing production code, then fix until green.
-  - `type: feature` with a pre-existing `work-plan` DoD: write the boundary test(s) and observe Red before implementing the core logic.
-  - Small ad-hoc `type: feature` or `type: chore`: pragmatic one-shot build + boundary tests.
+- Implement against `Request` and `Definition of Done`. If you encounter a verified pre-existing bug in code you work through, fix it in the same work (or HALT for `decision_needed` if the fix changes a public API, wire contract, schema, auth, or restricted file) rather than deferring it — without auditing unrelated parts of the repo.
+- **Minimal high-level test order (every change, bugs included):**
+  1. Find the high-level test that already runs this path.
+  2. If it would already fail without the change, add nothing.
+  3. Otherwise extend it (a step, data row, or assertion).
+  4. Add one new high-level test **only** if no existing test can reasonably be extended.
+  - Measure coverage against `Definition of Done` (each item covered by a test or runnable command; one test may cover several items) plus any fixed bug. Reserve unit tests strictly for pure, complex algorithms a high-level test cannot reasonably cover.
+- **Extend-first Red → Green for bugs:** For `type: bug` or any older bug fixed during work, extend the existing high-level test first (or add one only if none fits), run it to observe Red, then apply the fix, observe Green, and record that.
+- **Removing redundant tests (touched code only):** When changing code that has a passing lower-level test whose exact outcomes and edge cases are already asserted by a named high-level test (read both tests; merely running the same code is not enough), remove the redundant test unless the project opts out in `AGENTS.md`. Never remove a failing test to get a pass.
 - **Performance / optimization baseline:** When the request is a performance optimization (or DoD names a measurable metric), capture the "before" baseline measurement *before* editing code and re-measure after implementation.
-- Run all applicable verification checks until green. Leave `What Was Done & Why` unwritten until Step 4 so review lenses never see author prose.
+- Track any older bugs fixed and tests extended, added (with 1-line reason), or removed (with covering high-level test). Run all applicable verification checks until green, and leave `What Was Done & Why` unwritten until Step 4 so review lenses never see author prose.
 
 ## Step 3: Auto-Run `work-review`
 
-- Invoke `work-review` on the uncommitted code diff (excluding `docs/work/`), passing `Request`, `Definition of Done`, and `Out of scope` inline — no confirmation pause.
-- Apply all safe verified `patch` findings and re-run verification checks **before** halting on any `decision_needed` finding.
-- Cap automatic review-fix loops at **2 passes**; pass 2 re-runs selected lenses on the **full** updated diff. After pass-2 patches, re-run verification checks: if green and no unresolved serious findings remain, continue to Step 4; otherwise set `status: blocked` + `## Blocked` (`Step: review pass 2`, open issues, unapplied findings) and HALT.
+- Invoke `work-review` on the uncommitted code diff (excluding `docs/work/`), passing `Request`, `Definition of Done`, `Out of scope`, `{fixed_older_bugs}`, and `{removed_tests}` inline — no confirmation pause.
+- Apply all safe verified `patch` findings (including verified older bugs) and re-run verification checks **before** halting on any `decision_needed` finding.
+- Cap automatic review-fix loops at **2 passes**; pass 2 re-runs selected lenses on the **full** updated diff with the updated `{fixed_older_bugs}` and `{removed_tests}` lists inline. After pass-2 patches, re-run verification checks: if green and no unresolved verified bugs or serious findings remain, continue to Step 4; otherwise set `status: blocked` + `## Blocked` (`Step: review pass 2`, open issues, unapplied findings) and HALT.
 - On any `decision_needed` finding, set `status: blocked` + `## Blocked` (step, pass, concise options, unapplied findings) and HALT.
 
 ## Step 4: Finalize Work Record
 
 Update the work file:
 - Fill in `## What Was Done & Why` with short bullets covering key decisions, tradeoffs, and surprises — do not restate `Request` or narrate every modified symbol.
-- Fill in `## Verification & Review` (exact commands + post-patch pass counts, before → after metrics when applicable, patched findings, and any unrelated pre-existing bugs reported).
+- Fill in `## Verification & Review` (exact commands + post-patch pass counts, before → after metrics when applicable, tests extended/added with 1-line reason per new test, redundant tests removed with covering high-level test, patched findings, and each older bug fixed with its covering test and whether it stayed in the main commit).
 - Check off completed `Definition of Done` items and set `status: done`.
 
 ## Step 5: Commit
 
 - Refuse to commit or push code changes directly to `main`, `master`, or `develop`; never force-push.
-- Stage only this item's code, test, and (when not git-ignored) `docs/work/` files by explicit path — never `git add -f` ignored paths — and create one concise, attribution-free local commit.
+- Stage only this item's files by explicit path — never `git add -f` ignored paths — and create attribution-free local commit(s):
+  - Commit the requested change (plus any bug caused or exposed by it and, when not git-ignored, the `docs/work/` file) as the main commit.
+  - Commit each unrelated older bug fix (with its test change) in its own separate commit on the same branch when cleanly separable; if it touches the same lines or cannot be staged cleanly without hunk-splitting (e.g., both changes extend the same test file), keep it in the main commit and note why in `Verification & Review`.
 - Push the feature branch when asked or when a PR is approved. Always ask the user before opening a pull request to merge into a protected branch (permission to open a PR is not permission to merge it).
-- Close with the commit hash, verification summary (including before → after numbers for optimizations), any unrelated pre-existing bugs (offering to file an ADO/GitHub issue), and remaining pending items if any.
+- Close with the commit hash(es), verification summary (including before → after numbers for optimizations), older bugs fixed, and remaining pending items if any.

@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -244,16 +245,205 @@ def default_bin_dir() -> Path:
     return Path.home() / ".local" / "bin"
 
 
+def _same_path(a: Path, b: Path) -> bool:
+    try:
+        if a.exists() and b.exists():
+            return os.path.samefile(a, b)
+    except OSError:
+        pass
+    return os.path.normcase(str(a.resolve())) == os.path.normcase(str(b.resolve()))
+
+
+def _format_sync_cmd(path: Path) -> str:
+    rendered = str(path)
+    if os.name == "nt":
+        if any(ch.isspace() or ch in "&|<>()^%;=,$'`\"" for ch in rendered):
+            return f'worklens-sync "{rendered}"'
+        return f"worklens-sync {rendered}"
+    return f"worklens-sync {shlex.quote(rendered)}"
+
+
+def _parse_worktree_porcelain(output: str, *, nul_delimited: bool) -> list[Path]:
+    """Extract live (non-bare, non-prunable, existing) worktree roots from `git worktree list --porcelain`."""
+    tokens = output.split("\0") if nul_delimited else output.splitlines()
+    roots: list[Path] = []
+    cur_path: str | None = None
+    is_bare = False
+    is_prunable = False
+
+    def _flush() -> None:
+        nonlocal cur_path, is_bare, is_prunable
+        if cur_path and not is_bare and not is_prunable:
+            wt = Path(cur_path)
+            if wt.is_dir():
+                roots.append(wt.resolve())
+        cur_path = None
+        is_bare = False
+        is_prunable = False
+
+    for token in tokens:
+        line = token if nul_delimited else token.rstrip("\r")
+        if not line:
+            _flush()
+            continue
+        if line.startswith("worktree "):
+            if cur_path is not None:
+                _flush()
+            cur_path = line[len("worktree ") :]
+        elif line == "bare":
+            is_bare = True
+        elif line == "prunable" or line.startswith("prunable "):
+            is_prunable = True
+    _flush()
+    return roots
+
+
+def list_live_sibling_worktrees(target: Path) -> list[Path]:
+    """Return resolved live sibling worktree paths mapped to `target`'s repo-relative prefix."""
+    if not is_git_repo(target):
+        return []
+    result = run_git(target, "worktree", "list", "--porcelain", "-z")
+    nul_delimited = True
+    if not result or result.returncode != 0:
+        result = run_git(target, "worktree", "list", "--porcelain")
+        nul_delimited = False
+    if not result or result.returncode != 0:
+        return []
+
+    prefix = resolve_git_rel_prefix(target)
+    siblings: list[Path] = []
+    for wt_root in _parse_worktree_porcelain(result.stdout, nul_delimited=nul_delimited):
+        sib_target = (wt_root / prefix) if prefix else wt_root
+        if not sib_target.is_dir():
+            continue
+        if _same_path(sib_target, target):
+            continue
+        resolved = sib_target.resolve()
+        if not any(_same_path(existing, resolved) for existing in siblings):
+            siblings.append(resolved)
+    return siblings
+
+
+def _merge_exclude_entries(
+    own: list[str], sibling: list[str], skills: list[str], migration_skill: str
+) -> list[str]:
+    """Combine exclude entries in deterministic canonical order."""
+    combined = set(own) | set(sibling)
+    ordered: list[str] = []
+    for candidate in [*[f".agents/skills/{s}/" for s in skills], f".agents/skills/{migration_skill}/", "AGENTS.md"]:
+        if candidate in combined:
+            ordered.append(candidate)
+            combined.remove(candidate)
+    ordered.extend(sorted(combined))
+    return ordered
+
+
+def _sibling_needed_exclude_entries(
+    target: Path,
+    skills: list[str],
+    migration_skill: str,
+    registry_path: Path,
+    *,
+    include_unregistered_disk: bool = True,
+) -> tuple[list[str], list[Path]]:
+    """Inspect live sibling worktrees and return `(exclude_entries, siblings_needing_excludes)`."""
+    needed: set[str] = set()
+    needing_siblings: list[Path] = []
+    for sib in list_live_sibling_worktrees(target):
+        sib_reg = get_registered_project(registry_path, sib)
+        sib_mode = str(sib_reg.get("mode")) if (sib_reg and sib_reg.get("mode") in {"committed", "local"}) else None
+        if sib_mode == "committed":
+            continue
+        if sib_mode is None and not include_unregistered_disk:
+            continue
+
+        sib_entries: set[str] = set()
+        sib_agents_dir = sib / ".agents"
+        sib_skills_dir = sib_agents_dir / "skills"
+        safe_skills_dir = (
+            sib_skills_dir.is_dir()
+            and not _is_link_or_junction(sib_agents_dir)
+            and not _is_link_or_junction(sib_skills_dir)
+        )
+        if sib_mode == "local":
+            sib_entries.update(f".agents/skills/{s}/" for s in skills)
+        elif safe_skills_dir:
+            for s in skills:
+                s_dir = sib_skills_dir / s
+                if s_dir.is_dir() and not _is_link_or_junction(s_dir) and not has_any_tracked_files(sib, [f".agents/skills/{s}"]):
+                    sib_entries.add(f".agents/skills/{s}/")
+
+        mig_dir = sib_skills_dir / migration_skill
+        if (
+            safe_skills_dir
+            and mig_dir.is_dir()
+            and not _is_link_or_junction(mig_dir)
+            and not has_any_tracked_files(sib, [f".agents/skills/{migration_skill}"])
+        ):
+            sib_entries.add(f".agents/skills/{migration_skill}/")
+
+        sib_local_rules = sib_reg.get("local_rules") if (sib_mode == "local" and sib_reg is not None) else None
+        wants_agents_exclude = (
+            sib_local_rules == "agents"
+            or (sib_local_rules is None and has_worklens_agents_block(sib / "AGENTS.md"))
+        )
+        if wants_agents_exclude and not is_git_tracked(sib, "AGENTS.md"):
+            sib_entries.add("AGENTS.md")
+
+        if sib_entries:
+            needed.update(sib_entries)
+            needing_siblings.append(sib)
+
+    return _merge_exclude_entries([], list(needed), skills, migration_skill), needing_siblings
+
+
+def find_unsynced_sibling_worktrees(
+    target: Path,
+    skills: list[str],
+    registry_path: Path,
+    *,
+    expect_agents_block: bool,
+) -> list[tuple[Path, str]]:
+    """Return `(sibling_path, reason)` for live sibling worktrees missing managed skills or expected AGENTS.md block."""
+    unsynced: list[tuple[Path, str]] = []
+    for sib in list_live_sibling_worktrees(target):
+        sib_agents_dir = sib / ".agents"
+        sib_skills_dir = sib_agents_dir / "skills"
+        safe_skills_dir = (
+            sib_skills_dir.is_dir()
+            and not _is_link_or_junction(sib_agents_dir)
+            and not _is_link_or_junction(sib_skills_dir)
+        )
+        missing_skills = [
+            s
+            for s in skills
+            if not (safe_skills_dir and not _is_link_or_junction(sib_skills_dir / s) and (sib_skills_dir / s / "SKILL.md").is_file())
+        ]
+        sib_reg = get_registered_project(registry_path, sib)
+        sib_mode = str(sib_reg.get("mode")) if (sib_reg and sib_reg.get("mode") in {"committed", "local"}) else None
+        if sib_mode == "committed":
+            sib_expects_agents = True
+        elif sib_mode == "local":
+            sib_expects_agents = sib_reg.get("local_rules") != "none" if sib_reg is not None else True
+        else:
+            sib_expects_agents = expect_agents_block
+        missing_agents = sib_expects_agents and not has_worklens_agents_block(sib / "AGENTS.md")
+
+        reasons: list[str] = []
+        if missing_skills:
+            reasons.append(f"missing skill(s): {', '.join(missing_skills)}")
+        if missing_agents:
+            reasons.append("missing AGENTS.md worklens block")
+        if reasons:
+            unsynced.append((sib, "; ".join(reasons)))
+    return unsynced
+
+
 def is_installed_invocation(invoked_script: Path | None) -> bool:
     if invoked_script is None:
         return True
     installed_path = default_bin_dir() / "worklens-sync.cmd"
-    try:
-        if invoked_script.exists() and installed_path.exists():
-            return os.path.samefile(invoked_script, installed_path)
-    except OSError:
-        pass
-    return os.path.normcase(str(invoked_script.resolve())) == os.path.normcase(str(installed_path.resolve()))
+    return _same_path(invoked_script, installed_path)
 
 
 # --------------------------------------------------------------------------------------
@@ -552,9 +742,12 @@ def read_installed_agents_version(agents_path: Path) -> str | None:
 
 
 def has_worklens_agents_block(agents_path: Path) -> bool:
-    if not agents_path.is_file():
+    if _is_link_or_junction(agents_path) or not agents_path.is_file():
         return False
-    text = agents_path.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+    try:
+        text = agents_path.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+    except (OSError, UnicodeError):
+        return False
     start_m = WORKLENS_START_RE.search(text)
     return bool(start_m and WORKLENS_END_RE.search(text, start_m.end()))
 
@@ -1188,25 +1381,26 @@ def resolve_install_mode(
     """Return (mode, local_rules_target_or_None)."""
     reg = get_registered_project(registry_path, target)
 
+    tracked_candidates = [f".agents/skills/{skill}" for skill in managed_skills]
     if args.mode:
         mode = args.mode
     elif reg and reg.get("mode") in {"committed", "local"}:
         mode = str(reg["mode"])
+    elif has_any_tracked_files(target, tracked_candidates):
+        # Tracked managed skills always indicate committed mode even if a sibling local worktree retains .git/info/exclude.
+        mode = "committed"
     elif has_worklens_exclude_block(target):
         mode = "local"
+    elif (
+        is_git_repo(target)
+        and is_git_tracked(target, "AGENTS.md")
+        and has_worklens_agents_block(target / "AGENTS.md")
+    ):
+        mode = "committed"
+    elif not args.non_interactive and sys.stdin.isatty():
+        mode = _prompt_mode(default_mode)
     else:
-        # Fresh clone inference: infer committed if tracked managed files exist in git ls-files.
-        tracked_candidates = [f".agents/skills/{skill}" for skill in managed_skills]
-        if has_any_tracked_files(target, tracked_candidates) or (
-            is_git_repo(target)
-            and is_git_tracked(target, "AGENTS.md")
-            and has_worklens_agents_block(target / "AGENTS.md")
-        ):
-            mode = "committed"
-        elif not args.non_interactive and sys.stdin.isatty():
-            mode = _prompt_mode(default_mode)
-        else:
-            mode = default_mode
+        mode = default_mode
 
     if mode == "committed":
         return mode, None
@@ -1367,15 +1561,32 @@ def cmd_install(template_root: Path, target: Path, args: argparse.Namespace) -> 
     elif mode == "local" and local_rules == "none":
         remove_agents_block(agents_path)
 
-    # 4. Update .git/info/exclude (local mode excludes only worklens-managed paths; never touches .claude)
+    # 4. Update .git/info/exclude (local mode excludes only worklens-managed paths; never touches .claude;
+    #    preserves union of entries still needed by live sibling local-mode worktrees)
+    retained_exclude_siblings: list[Path] = []
     if is_git_repo(target):
+        has_existing_exclude = has_worklens_exclude_block(target)
         if mode == "local":
-            exclude_entries = [f".agents/skills/{skill}/" for skill in skills]
+            sib_exclude, _ = _sibling_needed_exclude_entries(
+                target,
+                skills,
+                migration_skill,
+                registry_path,
+                include_unregistered_disk=has_existing_exclude,
+            )
+            own_exclude = [f".agents/skills/{skill}/" for skill in skills]
             if (skills_dst / migration_skill).is_dir():
-                exclude_entries.append(f".agents/skills/{migration_skill}/")
+                own_exclude.append(f".agents/skills/{migration_skill}/")
             if local_rules == "agents" and not agents_tracked:
-                exclude_entries.append("AGENTS.md")
-            update_git_exclude(target, exclude_entries)
+                own_exclude.append("AGENTS.md")
+            update_git_exclude(target, _merge_exclude_entries(own_exclude, sib_exclude, skills, migration_skill))
+        elif has_existing_exclude:
+            sib_exclude, sib_needing = _sibling_needed_exclude_entries(
+                target, skills, migration_skill, registry_path, include_unregistered_disk=True
+            )
+            update_git_exclude(target, sib_exclude)
+            if sib_exclude:
+                retained_exclude_siblings = sib_needing
         else:
             update_git_exclude(target, [])
 
@@ -1394,6 +1605,22 @@ def cmd_install(template_root: Path, target: Path, args: argparse.Namespace) -> 
     extra = f", removed retired: {', '.join(removed_retired)}" if removed_retired else ""
     rules_desc = f", local-rules={local_rules}" if mode == "local" else ""
     print(f"Synced worklens v{version} into {target} (mode={mode}{rules_desc}, {len(skills)} skills{extra}).")
+    if retained_exclude_siblings:
+        print(
+            "Note: Retained shared .git/info/exclude entries for sibling local-mode worktree(s): "
+            + ", ".join(str(p) for p in retained_exclude_siblings)
+        )
+    if is_git_repo(target):
+        unsynced_siblings = find_unsynced_sibling_worktrees(
+            target,
+            skills,
+            registry_path,
+            expect_agents_block=(mode == "committed" or local_rules == "agents"),
+        )
+        if unsynced_siblings:
+            print(f"Note: {len(unsynced_siblings)} linked worktree(s) missing worklens:")
+            for sib_path, reason in unsynced_siblings:
+                print(f"  - {sib_path} ({reason}) -> run: {_format_sync_cmd(sib_path)}")
     return 0
 
 
@@ -1469,12 +1696,31 @@ def cmd_doctor(template_root: Path, target: Path) -> int:
     elif bmad_info["detected"]:
         issues.append("Leftover BMad artifacts detected (re-run worklens-sync --from-bmad to migrate)")
 
+    warnings: list[str] = []
+    if is_git_repo(target):
+        reg_mode = reg.get("mode") if reg else None
+        if reg_mode == "committed":
+            expect_agents = True
+        elif reg_mode == "local" and reg.get("local_rules") in LOCAL_RULES_TARGETS:
+            expect_agents = reg.get("local_rules") == "agents"
+        else:
+            expect_agents = has_worklens_agents_block(target / "AGENTS.md")
+        for sib_path, reason in find_unsynced_sibling_worktrees(
+            target, skills, registry_path, expect_agents_block=expect_agents
+        ):
+            warnings.append(f"Linked worktree missing worklens: {sib_path} ({reason}) -> run: {_format_sync_cmd(sib_path)}")
+
+    if warnings:
+        print("\nDoctor warnings:")
+        for warning in warnings:
+            print(f"  - {warning}")
+
     if issues:
         print("\nDoctor found issues:")
         for issue in issues:
             print(f"  - {issue}")
         return 1
-    print("\nDoctor check PASSED.")
+    print("\nDoctor check PASSED." if not warnings else "\nDoctor check PASSED (with warnings).")
     return 0
 
 
@@ -1503,13 +1749,31 @@ def cmd_uninstall(template_root: Path, target: Path) -> int:
             agents_dir.rmdir()
 
     removed_agents = remove_agents_block(target / "AGENTS.md")
-    removed_exclude = update_git_exclude(target, []) if is_git_repo(target) else False
+    removed_exclude = False
+    retained_exclude_siblings: list[Path] = []
+    if is_git_repo(target):
+        if has_worklens_exclude_block(target):
+            sib_exclude, sib_needing = _sibling_needed_exclude_entries(
+                target, skills, migration_skill, registry_path, include_unregistered_disk=True
+            )
+            if sib_exclude:
+                update_git_exclude(target, sib_exclude)
+                retained_exclude_siblings = sib_needing
+            else:
+                removed_exclude = update_git_exclude(target, [])
+        else:
+            removed_exclude = update_git_exclude(target, [])
     unregister_project(registry_path, target)
 
     print(
         f"Uninstalled worklens from {target} "
         f"(skills removed: {len(removed)}, AGENTS.md updated: {removed_agents}, exclude cleaned: {removed_exclude})."
     )
+    if retained_exclude_siblings:
+        print(
+            "Note: Retained shared .git/info/exclude entries for sibling local-mode worktree(s): "
+            + ", ".join(str(p) for p in retained_exclude_siblings)
+        )
     return 0
 
 
@@ -1559,7 +1823,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Allow downgrading a newer worklens version already stamped in AGENTS.md.",
     )
     parser.add_argument("--non-interactive", action="store_true", help="Never prompt for input.")
-    parser.add_argument("--no-shim", action="store_true", help="Skip updating %USERPROFILE%\\.local\\bin\\worklens-sync.cmd.")
+    parser.add_argument("--no-shim", action="store_true", help="Skip updating %%USERPROFILE%%\\.local\\bin\\worklens-sync.cmd.")
     parser.add_argument("--offline", action="store_true", help="Run without network calls.")
     return parser
 

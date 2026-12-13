@@ -1,7 +1,7 @@
 ---
 id: "01"
 type: feature
-status: planned
+status: done
 created: 2026-12-13
 ---
 
@@ -21,11 +21,19 @@ created: 2026-12-13
   - Modifying `ValtorX/bmad-template`'s existing `sync_stories_to_ado.py`.
 
 ## Definition of Done
-- [ ] `skills/azure-devops-sync/scripts/sync_work_to_ado.py` discovers, renders, and syncs `docs/work/YYYY-MM-DD-<branch-slug>/` items using Python 3.12+ stdlib only (no third-party dependencies).
-- [ ] Automated unit tests in `skills/azure-devops-sync/scripts/tests/test_sync_work_to_ado.py` pass and cover: `--discover` / `--discover --json`, `--branch` disambiguation & `--current-branch`, monotonic state mapping (never regressing `Closed` or `Removed`), zero tag pollution + `--no-tags`, local `ado_sync_hash` idempotency + BOM/CRLF-safe atomic YAML write-back, normalized title-match duplicate guard + `--link-existing`, parent create-time field inheritance + cross-project safety, `--points-only` + Human Touch Hours conversion, and `--backfill-bmad-tags`.
-- [ ] `skills/azure-devops-sync/SKILL.md` documents the `worklens` workflow, safety rules, write-back commit hygiene, and verification checklist cleanly with zero hardcoded org/project/secret values.
-- [ ] `uv run --no-project --python 3.12 -m unittest discover -s skills\azure-devops-sync\scripts\tests -v` passes with zero failures and zero `__pycache__` left behind.
+- [x] `skills/azure-devops-sync/scripts/sync_work_to_ado.py` discovers, renders, and syncs `docs/work/YYYY-MM-DD-<branch-slug>/` items using Python 3.12+ stdlib only (no third-party dependencies).
+- [x] Automated unit tests in `skills/azure-devops-sync/scripts/tests/test_sync_work_to_ado.py` pass and cover: `--discover` / `--discover --json`, `--branch` disambiguation & `--current-branch`, monotonic state mapping (never regressing `Closed` or `Removed`), zero tag pollution + `--no-tags`, local `ado_sync_hash` idempotency + BOM/CRLF-safe atomic YAML write-back, normalized title-match duplicate guard + `--link-existing`, parent create-time field inheritance + cross-project safety, `--points-only` + Human Touch Hours conversion, and `--backfill-bmad-tags`.
+- [x] `skills/azure-devops-sync/SKILL.md` documents the `worklens` workflow, safety rules, write-back commit hygiene, and verification checklist cleanly with zero hardcoded org/project/secret values.
+- [x] `uv run --no-project --python 3.12 -m unittest discover -s skills\azure-devops-sync\scripts\tests -v` passes with zero failures and zero `__pycache__` left behind.
 
 ## What Was Done & Why
+- Adapted `skills/azure-devops-sync/scripts/sync_work_to_ado.py` from the proven ADO REST/auth/frontmatter foundation while replacing all 4 BMad parsers with a single unified `docs/work/YYYY-MM-DD-<branch-slug>/01-*.md` scanner (`00-overview.md` prepended as shared context and skipped as a child unless explicitly passed via `--file`).
+- Added deterministic `--current-branch` (newest matching dated folder; errors on detached HEAD) and `--branch` / `--group` resolution (exact folder name or unique branch slug, failing loudly on ambiguous multi-date matches, with `-`-boundary 48-char truncation matching `work-plan`/`work-build`).
+- Implemented monotonic state progression (`planned -> New`, `blocked -> Active`, `done -> Resolved`, never moving backwards or altering `Closed`/`Removed`/`Done` or regressing Scrum/custom active states to `New`), zero ADO tag pollution (`<branch-slug>` only or `--no-tags`, preserving manual ADO tags), and local content-only `ado_sync_hash` idempotency written atomically alongside `ado_work_item_id`, `ado_url`, and `ado_parent_id` (preserving UTF-8 BOM and CRLF/LF).
+- Added a normalized title-match duplicate guard before creating unlinked children (halting unless `--link-existing` is passed, with store-wide `claimed_ids` protection against double-linking) and `--backfill-bmad-tags` to resolve legacy `story-*` / `bmad-item-*` tags (including `plan-`/`-plan` stripped slugs and `story-10.p1`) to ADO IDs ahead of Stage 3 migration.
+- Authored `skills/azure-devops-sync/SKILL.md`, added 12 boundary unit tests in `skills/azure-devops-sync/scripts/tests/test_sync_work_to_ado.py`, and updated `README.md`.
 
 ## Verification & Review
+- **Tests:** `uv run --no-project --python 3.12 -m unittest discover -s skills\azure-devops-sync\scripts\tests -v` — 12/12 passed (`0.84s`), zero `__pycache__` left behind; live smoke checks of `--discover` and `--current-branch --discover --json` passed against `docs/work/`.
+- **Review Pass 1 (4 parallel read-only lenses: `edge-case-claims`, `verification-gap`, `intent-simplicity`, `security-compat`; pre/post mutation guard passed):** Patched all verified findings, including content-only `ado_sync_hash` (preventing ephemeral CLI flags from clobbering manual ADO HTML), legacy BMad `plan-`/`-plan` tag stripping & `story-10.p1` matching, `-`-boundary 48-char branch truncation, explicit `type:` precedence over `fix-` branch/slug heuristics, `--offline` requiring `--dry-run`, `--org-url` HTTPS/no-userinfo validation & `safe=""` quoting, backtick-in-link HTML attribute escaping, fence-aware `## ` section scanner, Windows UTF-8 BOM/subprocess hardening, dead-code removal, and comprehensive auth/REST/CLI/payload boundary tests.
+- **Review Pass 2 (`edge-case-claims` + `security-compat`; pre/post mutation guard passed):** Caught and patched Windows cp1252/cp437 stdout `UnicodeEncodeError` via UTF-8 stdio reconfigure, store-wide `claimed_ids` seeding for filtered `--link-existing` runs, and per-reason ambiguity reporting in `--backfill-bmad-tags`. Zero open findings remaining.

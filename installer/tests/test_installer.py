@@ -1,0 +1,758 @@
+#!/usr/bin/env python3
+"""Unit and integration tests for worklens installer, maintain.py, and bootstrapper (zero network calls)."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+sys.dont_write_bytecode = True
+
+INSTALLER_DIR = Path(__file__).resolve().parents[1]
+WORKLENS_ROOT = INSTALLER_DIR.parent
+if str(INSTALLER_DIR) not in sys.path:
+    sys.path.insert(0, str(INSTALLER_DIR))
+
+import install as wl_install  # noqa: E402
+import maintain as wl_maintain  # noqa: E402
+
+
+def _git_init(repo: Path, branch: str = "main") -> None:
+    subprocess.run(["git", "-C", str(repo), "init", "-b", branch], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test User"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True, capture_output=True)
+
+
+def _git_commit_all(repo: Path, msg: str) -> None:
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-m", msg], check=True, capture_output=True)
+
+
+class WorklensInstallerTests(unittest.TestCase):
+    def _env(self, tmp: Path) -> dict[str, str]:
+        return {
+            "WORKLENS_CACHE_ROOT": str(tmp / ".worklens"),
+            "WORKLENS_BIN_DIR": str(tmp / ".local-bin"),
+            "WORKLENS_SKIP_USER_PATH": "1",
+        }
+
+    def test_committed_install_preserves_unmanaged_skills_and_zero_state_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            proj = tmp / "proj"
+            proj.mkdir()
+            _git_init(proj)
+
+            # Pre-existing AGENTS.md with BOM + CRLF + user prose, unmanaged skill, and docs/work record.
+            (proj / "AGENTS.md").write_bytes(b"\xef\xbb\xbf# My Project\r\n\r\nKeep this rule.\r\n")
+            unmanaged = proj / ".agents" / "skills" / "my-project-skill"
+            unmanaged.mkdir(parents=True)
+            (unmanaged / "SKILL.md").write_text("# Custom\n", encoding="utf-8")
+            work_doc = proj / "docs" / "work" / "2026-12-13-feat-x" / "01-item.md"
+            work_doc.parent.mkdir(parents=True)
+            work_doc.write_text("# Existing record\n", encoding="utf-8")
+
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stdout(io.StringIO()):
+                    rc = wl_install.main(
+                        ["--template-root", str(WORKLENS_ROOT), "--mode", "committed", "--non-interactive", "--no-shim", str(proj)]
+                    )
+            self.assertEqual(rc, 0)
+
+            # All 4 managed skills installed, unmanaged skill & docs/work untouched, zero state file or .claude/.
+            for skill in ("work-plan", "work-build", "work-review", "azure-devops-sync"):
+                self.assertTrue((proj / ".agents" / "skills" / skill / "SKILL.md").is_file(), msg=skill)
+            self.assertFalse((proj / ".agents" / "skills" / "work-migrate-bmad").exists())
+            self.assertTrue((unmanaged / "SKILL.md").is_file())
+            self.assertTrue(work_doc.is_file())
+            self.assertFalse((proj / ".agents" / ".worklens-state.json").exists())
+            self.assertFalse((proj / ".claude").exists())
+
+            # AGENTS.md preserves BOM, CRLF, user prose, and stamps versioned marker.
+            raw_agents = (proj / "AGENTS.md").read_bytes()
+            self.assertTrue(raw_agents.startswith(b"\xef\xbb\xbf"))
+            text_agents = raw_agents[3:].decode("utf-8")
+            self.assertIn("\r\n", text_agents)
+            self.assertNotIn("\n", text_agents.replace("\r\n", ""))
+            self.assertIn("Keep this rule.", text_agents)
+            self.assertIn("<!-- worklens:start v0.1.0 -->", text_agents)
+            self.assertIn("<!-- worklens:end -->", text_agents)
+
+            # Machine-local registry updated outside repo.
+            reg = json.loads((tmp / ".worklens" / "registry.json").read_text(encoding="utf-8"))
+            self.assertEqual(reg["projects"][str(proj.resolve())]["mode"], "committed")
+
+    def test_local_install_rules_agents_and_none_and_tracked_agents_never_excluded(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            proj = tmp / "proj"
+            proj.mkdir()
+            _git_init(proj)
+
+            # Untracked AGENTS.md in local mode gets excluded alongside managed skills (never .claude).
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stdout(io.StringIO()):
+                    rc = wl_install.main(
+                        ["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--non-interactive", "--no-shim", str(proj)]
+                    )
+            self.assertEqual(rc, 0)
+            exclude_text = (proj / ".git" / "info" / "exclude").read_text(encoding="utf-8")
+            self.assertIn("/.agents/skills/work-build/", exclude_text)
+            self.assertIn("/AGENTS.md", exclude_text)
+            self.assertNotIn(".claude", exclude_text)
+
+            # Tracked AGENTS.md in local mode with --local-rules agents is NEVER excluded.
+            proj2 = tmp / "proj-tracked"
+            proj2.mkdir()
+            _git_init(proj2)
+            (proj2 / "AGENTS.md").write_text("# Tracked Rules\n", encoding="utf-8")
+            _git_commit_all(proj2, "init")
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stdout(io.StringIO()):
+                    rc2 = wl_install.main(
+                        [
+                            "--template-root",
+                            str(WORKLENS_ROOT),
+                            "--mode",
+                            "local",
+                            "--local-rules",
+                            "agents",
+                            "--non-interactive",
+                            "--no-shim",
+                            str(proj2),
+                        ]
+                    )
+            self.assertEqual(rc2, 0)
+            exclude2 = (proj2 / ".git" / "info" / "exclude").read_text(encoding="utf-8")
+            self.assertNotIn("/AGENTS.md", exclude2)
+            self.assertIn("<!-- worklens:start v0.1.0 -->", (proj2 / "AGENTS.md").read_text(encoding="utf-8"))
+
+            # Switching to --local-rules none removes the managed block while preserving tracked user prose.
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stdout(io.StringIO()):
+                    rc3 = wl_install.main(
+                        [
+                            "--template-root",
+                            str(WORKLENS_ROOT),
+                            "--mode",
+                            "local",
+                            "--local-rules",
+                            "none",
+                            "--non-interactive",
+                            "--no-shim",
+                            str(proj2),
+                        ]
+                    )
+            self.assertEqual(rc3, 0)
+            agents_after = (proj2 / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertIn("# Tracked Rules", agents_after)
+            self.assertNotIn("worklens:start", agents_after)
+
+            # Non-git directory rejects --mode local with exit 2.
+            nongit = tmp / "nongit"
+            nongit.mkdir()
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stderr(io.StringIO()):
+                    rc_ng = wl_install.main(
+                        ["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--non-interactive", "--no-shim", str(nongit)]
+                    )
+            self.assertEqual(rc_ng, 2)
+
+            # Switching local -> committed removes # >>> worklens from .git/info/exclude and clears local_rules.
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stdout(io.StringIO()):
+                    rc_sw = wl_install.main(
+                        ["--template-root", str(WORKLENS_ROOT), "--mode", "committed", "--non-interactive", "--no-shim", str(proj)]
+                    )
+            self.assertEqual(rc_sw, 0)
+            self.assertNotIn("worklens", (proj / ".git" / "info" / "exclude").read_text(encoding="utf-8"))
+            reg_sw = json.loads((tmp / ".worklens" / "registry.json").read_text(encoding="utf-8"))
+            self.assertNotIn("local_rules", reg_sw["projects"][str(proj.resolve())])
+
+            # Monorepo subdirectory local install prefixes exclude paths with /<subdir>/.
+            mono = tmp / "mono"
+            sub = mono / "packages" / "app"
+            sub.mkdir(parents=True)
+            _git_init(mono)
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stdout(io.StringIO()):
+                    rc_sub = wl_install.main(
+                        ["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--non-interactive", "--no-shim", str(sub)]
+                    )
+            self.assertEqual(rc_sub, 0)
+            mono_ex = (mono / ".git" / "info" / "exclude").read_text(encoding="utf-8")
+            self.assertIn("/packages/app/.agents/skills/work-build/", mono_ex)
+
+    def test_fresh_clone_mode_inference_and_retired_skills_and_downgrade_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            proj = tmp / "cloned"
+            proj.mkdir()
+            _git_init(proj)
+
+            # Simulate a fresh clone with tracked committed skills and an empty local registry,
+            # using a template copy whose default_mode = "local" so inference is genuinely tested.
+            tpl_local_def = tmp / "tpl-local-default"
+            shutil.copytree(WORKLENS_ROOT, tpl_local_def, ignore=shutil.ignore_patterns(".git", ".agents", "__pycache__"))
+            (tpl_local_def / "manifest.toml").write_text(
+                (tpl_local_def / "manifest.toml").read_text(encoding="utf-8").replace('default_mode = "committed"', 'default_mode = "local"'),
+                encoding="utf-8",
+            )
+            tracked_skill = proj / ".agents" / "skills" / "work-build"
+            tracked_skill.mkdir(parents=True)
+            (tracked_skill / "SKILL.md").write_text("# Old\n", encoding="utf-8")
+            _git_commit_all(proj, "committed worklens")
+
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stdout(io.StringIO()):
+                    rc = wl_install.main(["--template-root", str(tpl_local_def), "--non-interactive", "--no-shim", str(proj)])
+            self.assertEqual(rc, 0)
+            reg = json.loads((tmp / ".worklens" / "registry.json").read_text(encoding="utf-8"))
+            self.assertEqual(reg["projects"][str(proj.resolve())]["mode"], "committed")
+
+            # Existing local-mode repo infers "local" from .git/info/exclude even after registry.json is deleted.
+            local_proj = tmp / "local-infer"
+            local_proj.mkdir()
+            _git_init(local_proj)
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--non-interactive", "--no-shim", str(local_proj)]),
+                        0,
+                    )
+                (tmp / ".worklens" / "registry.json").unlink()
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--non-interactive", "--no-shim", str(local_proj)]),
+                        0,
+                    )
+            reg_l = json.loads((tmp / ".worklens" / "registry.json").read_text(encoding="utf-8"))
+            self.assertEqual(reg_l["projects"][str(local_proj.resolve())]["mode"], "local")
+
+            # Retired skill cleanup without any state file.
+            tpl_copy = tmp / "tpl"
+            shutil.copytree(WORKLENS_ROOT, tpl_copy, ignore=shutil.ignore_patterns(".git", ".agents", "__pycache__"))
+            manifest_path = tpl_copy / "manifest.toml"
+            manifest_path.write_text(
+                manifest_path.read_text(encoding="utf-8").replace("retired_skills = []", 'retired_skills = ["work-legacy"]'),
+                encoding="utf-8",
+            )
+            legacy_dir = proj / ".agents" / "skills" / "work-legacy"
+            legacy_dir.mkdir(parents=True)
+            (legacy_dir / "SKILL.md").write_text("# Old\n", encoding="utf-8")
+            unmanaged = proj / ".agents" / "skills" / "keep-me"
+            unmanaged.mkdir(parents=True)
+            (unmanaged / "SKILL.md").write_text("# Keep\n", encoding="utf-8")
+
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stdout(io.StringIO()):
+                    rc_ret = wl_install.main(["--template-root", str(tpl_copy), "--non-interactive", "--no-shim", str(proj)])
+            self.assertEqual(rc_ret, 0)
+            self.assertFalse(legacy_dir.exists())
+            self.assertTrue((unmanaged / "SKILL.md").is_file())
+
+            # Version downgrade refusal (including prerelease and SemVer multi-digit) & --force override.
+            self.assertEqual(wl_install.compare_versions("0.10.0", "0.2.0"), 1)
+            self.assertEqual(wl_install.compare_versions("0.2.0-rc.1", "0.2.0"), -1)
+            agents = proj / "AGENTS.md"
+            agents.write_text(
+                agents.read_text(encoding="utf-8").replace("v0.1.0", "v0.2.0"),
+                encoding="utf-8",
+            )
+            err = io.StringIO()
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stderr(err):
+                    rc_down = wl_install.main(["--template-root", str(WORKLENS_ROOT), "--non-interactive", "--no-shim", str(proj)])
+            self.assertEqual(rc_down, 2)
+            self.assertIn("Refusing to downgrade", err.getvalue())
+            self.assertIn("v0.2.0", agents.read_text(encoding="utf-8"))
+
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stdout(io.StringIO()):
+                    rc_force = wl_install.main(
+                        ["--template-root", str(WORKLENS_ROOT), "--force", "--non-interactive", "--no-shim", str(proj)]
+                    )
+            self.assertEqual(rc_force, 0)
+            self.assertIn("v0.1.0", agents.read_text(encoding="utf-8"))
+
+            # Orphaned worklens:start marker without closing marker returns exit 2.
+            orphan = tmp / "orphan-agents"
+            orphan.mkdir()
+            (orphan / "AGENTS.md").write_text("# Broken\n<!-- worklens:start v0.1.0 -->\nNo end marker\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stderr(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--non-interactive", "--no-shim", str(orphan)]),
+                        2,
+                    )
+
+    def test_bmad_auto_detection_verified_external_backup_and_migration(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            proj = tmp / "legacy-bmad"
+            proj.mkdir()
+            _git_init(proj)
+
+            # Populate full BMad runtime + custom overrides + nested _bmad-output/.git + unmanaged skill.
+            (proj / "_bmad" / "custom" / "project").mkdir(parents=True)
+            (proj / "_bmad" / "custom" / "policies").mkdir(parents=True)
+            (proj / "_bmad" / "custom" / "config.toml").write_text('active_initiative = "init-1"\n', encoding="utf-8")
+            (proj / "_bmad" / "custom" / "me.user.toml").write_text('user = "personal"\n', encoding="utf-8")
+            (proj / "_bmad" / "custom" / "project" / "bmad-build.toml").write_text('rule = "keep-me"\n', encoding="utf-8")
+            (proj / "_bmad" / "custom" / "policies" / "dotnet.md").write_text("# Dotnet Policy\n", encoding="utf-8")
+            (proj / ".agents" / "skills" / "bmad-build").mkdir(parents=True)
+            (proj / ".agents" / "skills" / "bmad-build" / "SKILL.md").write_text("# BMad\n", encoding="utf-8")
+            (proj / ".agents" / "skills" / "bmod-method").mkdir(parents=True)
+            (proj / ".agents" / "skills" / "bmod-method" / "SKILL.md").write_text("# BMod\n", encoding="utf-8")
+            (proj / ".agents" / "skills" / "custom-team-skill").mkdir(parents=True)
+            (proj / ".agents" / "skills" / "custom-team-skill" / "SKILL.md").write_text("# Team\n", encoding="utf-8")
+            (proj / ".github" / "instructions").mkdir(parents=True)
+            (proj / ".github" / "instructions" / "bmad-template.instructions.md").write_text("legacy\n", encoding="utf-8")
+            (proj / ".git" / "info" / "exclude").write_text(
+                "# >>> bmad-template (managed; do not edit manually)\n/_bmad/\n/.claude\n# <<< bmad-template\n",
+                encoding="utf-8",
+            )
+            (proj / "AGENTS.md").write_text(
+                "# Repo\n\n<!-- bmad:context -->\nImportant architecture facts.\n<!-- /bmad:context -->\n\n"
+                "<!-- bmad-template:start -->\nOld BMad rules\n<!-- bmad-template:end -->\n",
+                encoding="utf-8",
+            )
+            bmad_out = proj / "_bmad-output"
+            bmad_out.mkdir()
+            _git_init(bmad_out)
+            (bmad_out / "epic-1.md").write_text("# Historical Epic\n", encoding="utf-8")
+            _git_commit_all(bmad_out, "nested bmad history")
+
+            # Non-interactive WITHOUT --from-bmad detects BMad and does NOT destroy _bmad/.
+            out_safe = io.StringIO()
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stdout(out_safe):
+                    rc_safe = wl_install.main(["--template-root", str(WORKLENS_ROOT), "--non-interactive", "--no-shim", str(proj)])
+            self.assertEqual(rc_safe, 0)
+            self.assertIn("--from-bmad", out_safe.getvalue())
+            self.assertTrue((proj / "_bmad" / "custom" / "config.toml").is_file())
+            self.assertTrue((proj / ".agents" / "skills" / "bmad-build").is_dir())
+
+            # Real SHA-256 verification failure: corrupt 1 byte (same size) inside copied backup; _bmad/ must NOT be deleted.
+            real_copytree = shutil.copytree
+
+            def _corrupting_copytree(src, dst, *a, **kw):
+                res = real_copytree(src, dst, *a, **kw)
+                cfg = Path(dst) / "config.toml"
+                if cfg.is_file():
+                    data = bytearray(cfg.read_bytes())
+                    data[0] ^= 0x01
+                    cfg.write_bytes(bytes(data))
+                return res
+
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with mock.patch.object(shutil, "copytree", side_effect=_corrupting_copytree):
+                    err_sha = io.StringIO()
+                    with redirect_stderr(err_sha):
+                        rc_fail = wl_install.main(
+                            ["--template-root", str(WORKLENS_ROOT), "--from-bmad", "--non-interactive", "--no-shim", str(proj)]
+                        )
+            self.assertEqual(rc_fail, 1)
+            self.assertIn("SHA-256 mismatch", err_sha.getvalue())
+            self.assertTrue((proj / "_bmad" / "custom" / "config.toml").is_file())
+
+            # Full migration WITH --from-bmad succeeds cleanly (also test local-mode exclude of work-migrate-bmad).
+            out_mig = io.StringIO()
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stdout(out_mig):
+                    rc_mig = wl_install.main(
+                        ["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--from-bmad", "--non-interactive", "--no-shim", str(proj)]
+                    )
+            self.assertEqual(rc_mig, 0)
+
+            # Verify external backup holds ALL of _bmad/custom/ with exact matching content.
+            reg = json.loads((tmp / ".worklens" / "registry.json").read_text(encoding="utf-8"))
+            backup_path = Path(reg["projects"][str(proj.resolve())]["last_bmad_backup"])
+            self.assertEqual((backup_path / "custom" / "config.toml").read_text(encoding="utf-8"), 'active_initiative = "init-1"\n')
+            self.assertEqual((backup_path / "custom" / "me.user.toml").read_text(encoding="utf-8"), 'user = "personal"\n')
+            self.assertEqual((backup_path / "custom" / "project" / "bmad-build.toml").read_text(encoding="utf-8"), 'rule = "keep-me"\n')
+            self.assertEqual((backup_path / "custom" / "policies" / "dotnet.md").read_text(encoding="utf-8"), "# Dotnet Policy\n")
+
+            # Verify BMad runtime removed, unmanaged skill preserved, _bmad-output/.git untouched.
+            self.assertFalse((proj / "_bmad").exists())
+            self.assertFalse((proj / ".agents" / "skills" / "bmad-build").exists())
+            self.assertFalse((proj / ".agents" / "skills" / "bmod-method").exists())
+            self.assertTrue((proj / ".agents" / "skills" / "custom-team-skill" / "SKILL.md").is_file())
+            self.assertTrue((proj / ".agents" / "skills" / "work-migrate-bmad" / "SKILL.md").is_file())
+            self.assertFalse((proj / ".github" / "instructions" / "bmad-template.instructions.md").exists())
+            self.assertTrue((bmad_out / ".git").exists())
+            self.assertTrue((bmad_out / "epic-1.md").is_file())
+
+            # AGENTS.md unwrapped <!-- bmad:context --> preserving prose and replaced bmad-template block.
+            agents_text = (proj / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertIn("Important architecture facts.", agents_text)
+            self.assertNotIn("bmad:context", agents_text)
+            self.assertNotIn("bmad-template:start", agents_text)
+            self.assertIn("<!-- worklens:start v0.1.0 -->", agents_text)
+
+            # .git/info/exclude cleaned of bmad-template block, excludes work-migrate-bmad in local mode, and never re-adds .claude.
+            ex_text = (proj / ".git" / "info" / "exclude").read_text(encoding="utf-8")
+            self.assertNotIn("bmad-template", ex_text)
+            self.assertIn("/.agents/skills/work-migrate-bmad/", ex_text)
+            self.assertNotIn(".claude", ex_text)
+
+            # Repo with ONLY <!-- bmad:context --> in AGENTS.md is detected and unwrapped on --from-bmad.
+            ctx_only = tmp / "ctx-only"
+            ctx_only.mkdir()
+            _git_init(ctx_only)
+            (ctx_only / "AGENTS.md").write_text("<!-- bmad:context -->\nKeep context.\n<!-- /bmad:context -->\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--from-bmad", "--non-interactive", "--no-shim", str(ctx_only)]),
+                        0,
+                    )
+            ctx_text = (ctx_only / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertIn("Keep context.", ctx_text)
+            self.assertNotIn("bmad:context", ctx_text)
+
+            # Conflicting --from-bmad and --no-migrate-bmad returns exit 2.
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stderr(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--from-bmad", "--no-migrate-bmad", str(ctx_only)]),
+                        2,
+                    )
+
+            # Repo with BMad skill only (no _bmad-output/ and no _bmad/custom/) does NOT install work-migrate-bmad.
+            bare_bmad = tmp / "bare-bmad"
+            bare_bmad.mkdir()
+            _git_init(bare_bmad)
+            (bare_bmad / ".agents" / "skills" / "bmad-build").mkdir(parents=True)
+            (bare_bmad / ".agents" / "skills" / "bmad-build" / "SKILL.md").write_text("# Old\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stdout(io.StringIO()):
+                    rc_bare = wl_install.main(
+                        ["--template-root", str(WORKLENS_ROOT), "--from-bmad", "--non-interactive", "--no-shim", str(bare_bmad)]
+                    )
+            self.assertEqual(rc_bare, 0)
+            self.assertFalse((bare_bmad / ".agents" / "skills" / "work-migrate-bmad").exists())
+
+    def test_doctor_update_all_and_uninstall(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            proj = tmp / "app"
+            proj.mkdir()
+            _git_init(proj)
+            (proj / "AGENTS.md").write_text("# App Rules\n", encoding="utf-8")
+            (proj / ".claude").mkdir()
+            (proj / ".claude" / "settings.json").write_text("{}\n", encoding="utf-8")
+            (proj / ".agents" / "skills" / "unmanaged-skill").mkdir(parents=True)
+            (proj / ".agents" / "skills" / "unmanaged-skill" / "SKILL.md").write_text("# Keep\n", encoding="utf-8")
+
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--non-interactive", "--no-shim", str(proj)]),
+                        0,
+                    )
+                    self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "doctor", str(proj)]), 0)
+                    self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "update-all", "--no-shim"]), 0)
+
+                # Removing a managed skill or leaving _bmad/ causes doctor to return 1.
+                shutil.rmtree(proj / ".agents" / "skills" / "work-plan")
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "doctor", str(proj)]), 1)
+                (proj / "_bmad").mkdir()
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "doctor", str(proj)]), 1)
+                shutil.rmtree(proj / "_bmad")
+
+                # Uninstall removes only worklens-managed files, unregisters from registry.json, and update-all does not reinstall it.
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "uninstall", str(proj)]), 0)
+                    self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "update-all", "--no-shim"]), 0)
+
+                # Clean repo uninstall deletes empty managed-only AGENTS.md and prunes empty .agents/.
+                clean = tmp / "clean-uninstall"
+                clean.mkdir()
+                _git_init(clean)
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--non-interactive", "--no-shim", str(clean)]),
+                        0,
+                    )
+                    self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "uninstall", str(clean)]), 0)
+                self.assertFalse((clean / "AGENTS.md").exists())
+                self.assertFalse((clean / ".agents").exists())
+
+                # update-all resilience: one missing dir + one downgrade-blocked repo + one healthy repo returns 1 while updating healthy repo.
+                healthy = tmp / "healthy"
+                blocked = tmp / "blocked"
+                healthy.mkdir()
+                blocked.mkdir()
+                _git_init(healthy)
+                _git_init(blocked)
+                with redirect_stdout(io.StringIO()):
+                    wl_install.main(["--template-root", str(WORKLENS_ROOT), "--non-interactive", "--no-shim", str(healthy)])
+                    wl_install.main(["--template-root", str(WORKLENS_ROOT), "--non-interactive", "--no-shim", str(blocked)])
+                (blocked / "AGENTS.md").write_text((blocked / "AGENTS.md").read_text(encoding="utf-8").replace("v0.1.0", "v9.9.9"), encoding="utf-8")
+                reg_path = tmp / ".worklens" / "registry.json"
+                reg_data = json.loads(reg_path.read_text(encoding="utf-8"))
+                reg_data["projects"][str(tmp / "deleted-repo")] = {"mode": "committed"}
+                reg_path.write_text(json.dumps(reg_data), encoding="utf-8")
+                shutil.rmtree(healthy / ".agents" / "skills" / "work-plan")
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    rc_ua = wl_install.main(["--template-root", str(WORKLENS_ROOT), "update-all", "--no-shim"])
+                self.assertEqual(rc_ua, 1)
+                self.assertTrue((healthy / ".agents" / "skills" / "work-plan" / "SKILL.md").is_file())
+
+            self.assertFalse((proj / ".agents" / "skills" / "work-build").exists())
+            self.assertTrue((proj / ".agents" / "skills" / "unmanaged-skill" / "SKILL.md").is_file())
+            self.assertTrue((proj / ".claude" / "settings.json").is_file())
+            self.assertEqual((proj / "AGENTS.md").read_text(encoding="utf-8").strip(), "# App Rules")
+            self.assertNotIn("worklens", (proj / ".git" / "info" / "exclude").read_text(encoding="utf-8"))
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows cmd.exe bootstrapper tests")
+    def test_bootstrapper_cmd_help_release_tag_ref_and_pgit_guard(self) -> None:
+        cmd_script = WORKLENS_ROOT / "bootstrap" / "worklens-sync.cmd"
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            env = {
+                **os.environ,
+                "WORKLENS_CACHE_ROOT": str(tmp / "cache"),
+                "WORKLENS_BIN_DIR": str(tmp / "bin"),
+                "WORKLENS_SKIP_USER_PATH": "1",
+            }
+            # 1. --help fast-path exits 0 without creating cache.
+            proc_help = subprocess.run(
+                ["cmd.exe", "/c", str(cmd_script), "--help"],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(proc_help.returncode, 0, msg=proc_help.stderr)
+            self.assertIn("worklens-sync", proc_help.stdout)
+            self.assertFalse((tmp / "cache").exists())
+
+            # 2. Relative WORKLENS_BIN_DIR rejected with exit 2.
+            proc_rel = subprocess.run(
+                ["cmd.exe", "/c", str(cmd_script), "--help"],
+                capture_output=True,
+                text=True,
+                env={**env, "WORKLENS_BIN_DIR": r"relative\bin"},
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(proc_rel.returncode, 2)
+
+            # 3. Release-tag default checkout (v0.2.0 beats v0.2.0-rc.1) vs --ref main & first-run bootstrap-only dispatch.
+            remote_src = tmp / "remote-worklens"
+            shutil.copytree(WORKLENS_ROOT, remote_src, ignore=shutil.ignore_patterns(".git", ".agents", "__pycache__"))
+            _git_init(remote_src, branch="main")
+            _git_commit_all(remote_src, "release 0.1.0")
+            subprocess.run(["git", "-C", str(remote_src), "tag", "v0.1.0"], check=True, capture_output=True)
+
+            m_path = remote_src / "manifest.toml"
+            m_path.write_text(m_path.read_text(encoding="utf-8").replace('version = "0.1.0"', 'version = "0.2.0-rc.1"'), encoding="utf-8")
+            _git_commit_all(remote_src, "rc 0.2.0-rc.1")
+            subprocess.run(["git", "-C", str(remote_src), "tag", "v0.2.0-rc.1"], check=True, capture_output=True)
+
+            m_path.write_text(m_path.read_text(encoding="utf-8").replace('version = "0.2.0-rc.1"', 'version = "0.2.0"'), encoding="utf-8")
+            _git_commit_all(remote_src, "release 0.2.0")
+            subprocess.run(["git", "-C", str(remote_src), "tag", "v0.2.0"], check=True, capture_output=True)
+
+            m_path.write_text(m_path.read_text(encoding="utf-8").replace('version = "0.2.0"', 'version = "0.3.0"'), encoding="utf-8")
+            _git_commit_all(remote_src, "untagged main 0.3.0")
+
+            env_repo = {**env, "WORKLENS_REPO_URL": str(remote_src)}
+
+            # First-run downloaded script with zero args runs bootstrap only (CRLF shim created, CWD untouched).
+            dl_cwd = tmp / "downloads"
+            dl_cwd.mkdir()
+            proc_boot = subprocess.run(
+                ["cmd.exe", "/c", str(cmd_script)],
+                cwd=dl_cwd,
+                capture_output=True,
+                text=True,
+                env=env_repo,
+                timeout=60,
+                check=False,
+            )
+            self.assertEqual(proc_boot.returncode, 0, msg=proc_boot.stdout + "\n" + proc_boot.stderr)
+            shim_path = tmp / "bin" / "worklens-sync.cmd"
+            self.assertTrue(shim_path.is_file())
+            shim_bytes = shim_path.read_bytes()
+            self.assertIn(b"\r\n", shim_bytes)
+            self.assertNotIn(b"\n", shim_bytes.replace(b"\r\n", b""))
+            self.assertFalse((dl_cwd / "AGENTS.md").exists())
+            self.assertFalse((dl_cwd / ".agents").exists())
+
+            # Installed shim with zero args installs latest stable tag v0.2.0 (not v0.2.0-rc.1 or untagged 0.3.0) into CWD,
+            # even when CWD path contains an ampersand (&).
+            target = tmp / "R&D target"
+            target.mkdir()
+            _git_init(target)
+            proc_tag = subprocess.run(
+                ["cmd.exe", "/c", str(shim_path), "--non-interactive"],
+                cwd=target,
+                capture_output=True,
+                text=True,
+                env=env_repo,
+                timeout=60,
+                check=False,
+            )
+            self.assertEqual(proc_tag.returncode, 0, msg=proc_tag.stdout + "\n" + proc_tag.stderr)
+            self.assertIn("<!-- worklens:start v0.2.0 -->", (target / "AGENTS.md").read_text(encoding="utf-8"))
+
+            # Explicit --ref main picks up untagged v0.3.0 with quoted '&' path argument (quote-inversion safe).
+            proc_main = subprocess.run(
+                ["cmd.exe", "/c", str(shim_path), "install", str(target), "--ref", "main", "--non-interactive", "--no-shim"],
+                capture_output=True,
+                text=True,
+                env=env_repo,
+                timeout=60,
+                check=False,
+            )
+            self.assertEqual(proc_main.returncode, 0, msg=proc_main.stdout + "\n" + proc_main.stderr)
+            self.assertIn("<!-- worklens:start v0.3.0 -->", (target / "AGENTS.md").read_text(encoding="utf-8"))
+
+            # --offline with warm cache succeeds even with bogus remote URL; --offline with empty cache fails.
+            proc_off = subprocess.run(
+                ["cmd.exe", "/c", str(shim_path), "install", str(target), "--offline", "--non-interactive", "--no-shim"],
+                capture_output=True,
+                text=True,
+                env={**env, "WORKLENS_REPO_URL": "https://invalid.local/none.git"},
+                timeout=60,
+                check=False,
+            )
+            self.assertEqual(proc_off.returncode, 0, msg=proc_off.stdout + "\n" + proc_off.stderr)
+            proc_cold = subprocess.run(
+                ["cmd.exe", "/c", str(cmd_script), "install", str(target), "--offline", "--non-interactive", "--no-shim"],
+                capture_output=True,
+                text=True,
+                env={**env, "WORKLENS_CACHE_ROOT": str(tmp / "cold-cache")},
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(proc_cold.returncode, 1)
+
+            # Tagless remote falls back gracefully to origin/main.
+            tagless = tmp / "tagless-remote"
+            shutil.copytree(WORKLENS_ROOT, tagless, ignore=shutil.ignore_patterns(".git", ".agents", "__pycache__"))
+            _git_init(tagless, branch="main")
+            _git_commit_all(tagless, "tagless init")
+            tagless_target = tmp / "tagless-target"
+            tagless_target.mkdir()
+            _git_init(tagless_target)
+            proc_tl = subprocess.run(
+                ["cmd.exe", "/c", str(cmd_script), "install", str(tagless_target), "--non-interactive", "--no-shim"],
+                capture_output=True,
+                text=True,
+                env={**env, "WORKLENS_CACHE_ROOT": str(tmp / "tl-cache"), "WORKLENS_REPO_URL": str(tagless)},
+                timeout=60,
+                check=False,
+            )
+            self.assertEqual(proc_tl.returncode, 0, msg=proc_tl.stdout + "\n" + proc_tl.stderr)
+            self.assertIn("<!-- worklens:start v0.1.0 -->", (tagless_target / "AGENTS.md").read_text(encoding="utf-8"))
+
+            # Occupied unmanaged WORKLENS_PORTABLE_GIT_DIR guard rejects cleanly without deleting user files.
+            unmanaged_pgit = tmp / "occupied-git"
+            unmanaged_pgit.mkdir()
+            sentinel = unmanaged_pgit / "important.txt"
+            sentinel.write_text("do not delete", encoding="utf-8")
+            uv_dir = str(Path(shutil.which("uv") or "").parent)
+            sys32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+            ps_dir = os.path.join(sys32, "WindowsPowerShell", "v1.0")
+            no_git_path = os.pathsep.join([uv_dir, sys32, ps_dir])
+            proc_pgit = subprocess.run(
+                ["cmd.exe", "/c", str(cmd_script), "bootstrap", "--no-shim"],
+                capture_output=True,
+                text=True,
+                env={**env, "PATH": no_git_path, "WORKLENS_PORTABLE_GIT_DIR": str(unmanaged_pgit)},
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(proc_pgit.returncode, 1)
+            self.assertIn("unmanaged files", proc_pgit.stderr)
+            self.assertTrue(sentinel.is_file())
+
+            # SHA-256 verification fails closed against a tampered local zip and deletes the temp archive.
+            fake_zip = tmp / "fake-uv.zip"
+            fake_zip.write_bytes(b"not a valid archive")
+            no_uv_path = os.pathsep.join([sys32, ps_dir])
+            sha_cache = tmp / "sha-cache"
+            proc_sha = subprocess.run(
+                ["cmd.exe", "/c", str(cmd_script), "bootstrap", "--no-shim"],
+                capture_output=True,
+                text=True,
+                env={
+                    **env,
+                    "PATH": no_uv_path,
+                    "WORKLENS_CACHE_ROOT": str(sha_cache),
+                    "WORKLENS_BIN_DIR": str(tmp / "sha-bin"),
+                    "WORKLENS_UV_URL": fake_zip.as_uri(),
+                    "WORKLENS_UV_SHA256": "0" * 64,
+                },
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(proc_sha.returncode, 1)
+            self.assertIn("SHA-256 verification failed", proc_sha.stdout + proc_sha.stderr)
+            self.assertFalse((tmp / "sha-bin" / "uv.exe").exists())
+            self.assertEqual(list(sha_cache.glob("uv-*.zip")), [])
+
+    def test_maintain_check_passes_and_detects_pin_drift(self) -> None:
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(wl_maintain.cmd_check(WORKLENS_ROOT), 0)
+
+        def _mutated_copy(tmp_base: Path, name: str) -> Path:
+            dst = tmp_base / name
+            shutil.copytree(WORKLENS_ROOT, dst, ignore=shutil.ignore_patterns(".git", ".agents", "__pycache__"))
+            return dst
+
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+
+            # 1. Pin drift in manifest.toml
+            t1 = _mutated_copy(tmp, "pin")
+            m = t1 / "manifest.toml"
+            m.write_text(m.read_text(encoding="utf-8").replace('uv_version = "0.12.7"', 'uv_version = "0.99.9"'), encoding="utf-8")
+            err = io.StringIO()
+            with redirect_stderr(err):
+                self.assertEqual(wl_maintain.cmd_check(t1), 1)
+            self.assertIn("WORKLENS_UV_VERSION", err.getvalue())
+
+            # 2. Banned Git-reserved env var in bootstrap/worklens-sync.cmd
+            t2 = _mutated_copy(tmp, "gitvar")
+            c2 = t2 / "bootstrap" / "worklens-sync.cmd"
+            c2.write_text(c2.read_text(encoding="utf-8") + '\nset "GIT_DIR=bad"\n', encoding="utf-8")
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(wl_maintain.cmd_check(t2), 1)
+
+            # 3. Broken skill reference link & skills/retired overlap
+            t3 = _mutated_copy(tmp, "badlink")
+            s3 = t3 / "skills" / "work-build" / "SKILL.md"
+            s3.write_text(s3.read_text(encoding="utf-8") + "\nSee [missing](references/nope.md)\n", encoding="utf-8")
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(wl_maintain.cmd_check(t3), 1)
+
+            # 4. Dogfood drift in references/ (not only SKILL.md)
+            t4 = _mutated_copy(tmp, "drift")
+            shutil.copytree(t4 / "skills", t4 / ".agents" / "skills")
+            ref_file = t4 / ".agents" / "skills" / "work-build" / "references" / "dotnet.md"
+            ref_file.write_text("# drifted\n", encoding="utf-8")
+            err4 = io.StringIO()
+            with redirect_stderr(err4):
+                self.assertEqual(wl_maintain.cmd_check(t4), 1)
+            self.assertIn("Dogfood drift", err4.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

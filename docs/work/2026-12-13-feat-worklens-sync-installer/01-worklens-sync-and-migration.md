@@ -1,7 +1,7 @@
 ---
 id: "01"
 type: feature
-status: planned
+status: done
 created: 2026-12-13
 ---
 
@@ -20,14 +20,22 @@ created: 2026-12-13
   - Publishing the first GitHub Release / tagging `v0.1.0` (performed after PR review and merge).
 
 ## Definition of Done
-- [ ] `manifest.toml` declares repo metadata, semver `version`, pinned `uv` / `python` / `PortableGit` toolchain hashes, managed `skills`, and `retired_skills`.
-- [ ] `bootstrap/worklens-sync.cmd` bootstraps `uv`, `PortableGit`, `Python 3.12`, release-tag checkout (`--ref` override), and hands off to `installer/install.py` with zero admin rights and zero Git-reserved env vars.
-- [ ] `installer/install.py` implements `bootstrap`, `install`, `update-all`, `doctor`, `uninstall`, `committed`/`local` modes, fresh-clone mode inference, versioned `AGENTS.md` downgrade guard, zero `.claude/` touching, and automatic BMad detection + verified external `_bmad/custom/` backup + migration.
-- [ ] `migration/work-migrate-bmad/SKILL.md` provides the conditional, self-cleaning BMad migration guide aligned with "ADO is the backlog".
-- [ ] `installer/maintain.py check` validates `manifest.toml` ↔ `bootstrap/worklens-sync.cmd` pins, managed skills frontmatter, `rules/agents-rules.md`, `LICENSE`, `AGENTS.md` managed block, dogfood sync, and absence of secrets/stale refs, and exits `0`.
-- [ ] `.github/workflows/release.yml` runs `maintain.py check` + both unit test suites on push/PR and publishes `worklens-sync.cmd` on `v*` tag releases.
-- [ ] `installer/tests/test_installer.py` passes with zero failures, covering `committed`/`local` installs, fresh-clone mode inference, `retired_skills` cleanup, version downgrade refusal/`--force`, unmanaged skill preservation, `AGENTS.md` markers, zero `.claude` tampering, `uninstall`, `doctor`, and full BMad auto-detection + verified external backup + `<!-- bmad:context -->` unwrapping + `_bmad-output/` & `_bmad-output/.git` safety.
+- [x] `manifest.toml` declares repo metadata, semver `version`, pinned `uv` / `python` / `PortableGit` toolchain hashes, managed `skills`, and `retired_skills`.
+- [x] `bootstrap/worklens-sync.cmd` bootstraps `uv`, `PortableGit`, `Python 3.12`, release-tag checkout (`--ref` override), and hands off to `installer/install.py` with zero admin rights and zero Git-reserved env vars.
+- [x] `installer/install.py` implements `bootstrap`, `install`, `update-all`, `doctor`, `uninstall`, `committed`/`local` modes, fresh-clone mode inference, versioned `AGENTS.md` downgrade guard, zero `.claude/` touching, and automatic BMad detection + verified external `_bmad/custom/` backup + migration.
+- [x] `migration/work-migrate-bmad/SKILL.md` provides the conditional, self-cleaning BMad migration guide aligned with "ADO is the backlog".
+- [x] `installer/maintain.py check` validates `manifest.toml` ↔ `bootstrap/worklens-sync.cmd` pins, managed skills frontmatter, `rules/agents-rules.md`, `LICENSE`, `AGENTS.md` managed block, dogfood sync, and absence of secrets/stale refs, and exits `0`.
+- [x] `.github/workflows/release.yml` runs `maintain.py check` + both unit test suites on push/PR and publishes `worklens-sync.cmd` on `v*` tag releases.
+- [x] `installer/tests/test_installer.py` passes with zero failures, covering `committed`/`local` installs, fresh-clone mode inference, `retired_skills` cleanup, version downgrade refusal/`--force`, unmanaged skill preservation, `AGENTS.md` markers, zero `.claude` tampering, `uninstall`, `doctor`, and full BMad auto-detection + verified external backup + `<!-- bmad:context -->` unwrapping + `_bmad-output/` & `_bmad-output/.git` safety.
 
 ## What Was Done & Why
+- Added `manifest.toml` (v`0.1.0`, `schema_version = 1`, SHA-256 pinned `uv` + `PortableGit`, `skills`, `retired_skills`, and conditional `migration_skill`) and `.gitattributes` (`*.cmd text eol=crlf` so `cmd.exe` goto/call labels always resolve cleanly on Windows).
+- Built zero-admin Windows `bootstrap/worklens-sync.cmd` using `%USERPROFILE%\.worklens` (cache/registry/backups, avoiding MSIX `%LOCALAPPDATA%` virtualization) and `%USERPROFILE%\.local\PortableGit` (shared with `bmad-sync.cmd`), defaulting to latest stable `v*` semver release tag (`-c versionsort.suffix=-`, `--prune-tags`, fallback to `origin/main` when tagless) with `--ref` override, `NoDefaultCurrentDirectoryInExePath=1` + `%SystemRoot%\System32` binary qualification, safe unquoted `set WL_ARGS=%*`, and ref allowlist validation.
+- Built stdlib-only `installer/install.py` (`bootstrap`, `install`, `update-all`, `doctor`, `uninstall`) with zero tracked state files, standalone line-anchored `<!-- worklens:start vX.Y.Z -->` / `<!-- worklens:end -->` downgrade protection, fresh-clone mode inference, ancestor path confinement + leaf skill symlink compatibility, zero `.claude/` touching, and automatic BMad detection + SHA-256 verified external `_bmad/custom/` backup before `_bmad/` deletion + `<!-- bmad:context -->` unwrapping + conditional `migration/work-migrate-bmad/SKILL.md`.
+- Added `installer/maintain.py` (pin parity, full-tree dogfood sync check, skill frontmatter & relative link checks, banned Git env var & SFX checks), least-privilege `.github/workflows/release.yml`, and `installer/tests/test_installer.py`.
+- Updated `README.md` and `AGENTS.md` with Stage 3 Quick Start, BMad migration summary, and verification commands.
 
 ## Verification & Review
+- **Suites:** `maintain.py check` PASSED (`v0.1.0`, 4 managed skills, `work-migrate-bmad`), `installer/tests` `7/7` passed (`19.1s`, including real `cmd.exe` bootstrapper tests), `skills/azure-devops-sync/scripts/tests` `12/12` passed (`1.0s`). Zero `__pycache__` directories remaining; `git diff --check` clean.
+- **Review Pass 1 (4 parallel lenses: `edge-case-claims`, `verification-gap`, `intent-simplicity`, `security-compat`; mutation guard passed):** Caught and fixed `set "WL_ARGS=%*"` quote-inversion command injection, unquoted `%LATEST_TAG%`/`%WORKLENS_REF%` echo & option injection, `:uv_ready` skipping User `PATH` setup when `uv` was pre-installed, `-c versionsort.suffix=-` + `--prune-tags` for semver release tags, least-privilege CI permissions, `manifest_skills()` name validation, symlink/NTFS junction safety, shim-after-preflight ordering, unclosed `.git/info/exclude` block guard, `has_bmad_context` detection, `update-all` per-project resilience, full-tree dogfood sync check, CRLF `.gitattributes`, and full boundary test coverage.
+- **Review Pass 2 (`edge-case-claims` + `security-compat`; mutation guard passed):** Caught and fixed CWD binary hijacking via `NoDefaultCurrentDirectoryInExePath=1` + `%SystemRoot%\System32` full paths, ancestor path-confinement helper vs. leaf skill symlink compatibility (so `npx skills` symlinks clean up cleanly), and resolving install mode before BMad migration. Zero open findings remaining.

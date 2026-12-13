@@ -4,8 +4,8 @@ Operational rules for AI agents maintaining `ValtorX/worklens` (lean Definition-
 
 ## Repository structure & source of truth
 
-- Canonical skills live under `skills/` (`work-plan`, `work-build`, `work-review`) and shared rules live in `rules/agents-rules.md`.
-- **Local dogfooded skills:** `.agents/` is excluded locally via `.git/info/exclude` so the public repo stays strictly canonical with zero duplicate skill copies. Never edit `.agents/skills/` directly — edit `skills/` and re-copy into `.agents/skills/` (or re-run `worklens-sync` once Stage 3 lands).
+- Canonical skills live under `skills/` (`work-plan`, `work-build`, `work-review`, `azure-devops-sync`), conditional BMad migration helper lives under `migration/work-migrate-bmad/`, shared rules live in `rules/agents-rules.md`, and toolchain/payload pins live in `manifest.toml`.
+- **Local dogfooded skills:** `.agents/` is excluded locally via `.git/info/exclude` so the public repo stays strictly canonical with zero duplicate skill copies. Never edit `.agents/skills/` directly — edit `skills/` and re-run local self-sync (`uv run --no-project --python 3.12 installer\install.py --template-root . --mode local --local-rules none --non-interactive --no-shim .`).
 - **Dogfooded work records:** `docs/work/` is committed directly in this repository, providing authentic examples of `worklens` records alongside real code/doc changes.
 - Keep all skills and rules **100% project-agnostic** (no hardcoded organization names, project names, credentials, or personal emails) and **tool-neutral** (never reference host-specific tool names like `runSubagent`; rely only on `.agents/skills/` + `AGENTS.md`).
 - Keep prompts concise and progressively disclosed — do not let `skills/work-build/SKILL.md` grow into a mega-skill; push conditional mechanics into focused `references/` files loaded only when needed.
@@ -18,3 +18,13 @@ Operational rules for AI agents maintaining `ValtorX/worklens` (lean Definition-
 - Pushing feature branches is allowed. Always ask the user before opening a pull request to merge into a protected branch — and permission to open a PR is not permission to merge it.
 - Commit messages and pull request titles/descriptions must carry no AI attribution (no `Co-Authored-By` trailer for a model or agent, no model/harness name, no "Generated with ..." line).
 - Never commit a secret (PAT, password, token, client secret, or connection string with credentials).
+
+## Verification commands
+
+Run all three after any change to skills, rules, bootstrapper, installer, or `manifest.toml`:
+
+```powershell
+uv run --no-project --python 3.12 installer\maintain.py check
+uv run --no-project --python 3.12 -m unittest discover -s installer\tests -v
+uv run --no-project --python 3.12 -m unittest discover -s skills\azure-devops-sync\scripts\tests -v
+```

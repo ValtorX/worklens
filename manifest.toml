@@ -1,0 +1,33 @@
+# worklens pinned toolchain, managed skills, and release metadata.
+# Maintainers bump `version` for releases and keep toolchain pins in sync with bootstrap/worklens-sync.cmd.
+
+[repo]
+name = "worklens"
+default_url = "https://github.com/ValtorX/worklens.git"
+version = "0.1.0"
+schema_version = 1
+
+[toolchain]
+uv_version = "0.12.7"
+uv_sha256 = "bf1518af459a3915511a11fdc6e2f43ef9a2afa138b9d498eeb9642fe9d85218"
+python_version = "3.12"
+portable_git_version = "2.52.0.windows.1"
+portable_git_file_version = "2.52.0"
+portable_git_sha256 = "1dc4046dcfb138f62aa04a46b5529adc8abed5033b2af29bb60b66872a836cf8"
+
+[defaults]
+# Default install mode for projects: "committed" (tracked in git) or "local" (excluded via .git/info/exclude).
+default_mode = "committed"
+
+[payload]
+# Managed skills synced from `skills/<name>/` into `<target>/.agents/skills/<name>/`.
+skills = [
+  "work-plan",
+  "work-build",
+  "work-review",
+  "azure-devops-sync",
+]
+# Skills removed in past releases so `worklens-sync` cleans them up without a tracked state file.
+retired_skills = []
+# Conditional migration helper stored under `migration/<name>/` (never installed on normal syncs).
+migration_skill = "work-migrate-bmad"

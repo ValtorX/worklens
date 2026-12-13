@@ -43,9 +43,17 @@ def _check_skill_dir(skill_dir: Path, expected_name: str, errors: list[str]) -> 
     if not desc_m or not desc_m.group(1).strip():
         errors.append(f"{skill_md.as_posix()} frontmatter is missing non-empty `description:`")
 
-    # Verify relative markdown file references like [foo](references/bar.md) or [bar](scripts/baz.py)
-    for rel_ref in re.findall(r"\]\(((?:references|scripts)/[^)#\s]+)\)", text):
-        if not (skill_dir / rel_ref).is_file():
+    # Verify relative markdown file references like [foo](references/bar.md), [bar](scripts/baz.py),
+    # or cross-skill references like [backlog](../work-plan/references/backlog.md).
+    skills_root = skill_dir.parent.resolve()
+    for rel_ref in re.findall(r"\]\(((?:\.\./[^/\s)#]+/)?(?:references|scripts)/[^)#\s]+)\)", text):
+        resolved = (skill_dir / rel_ref).resolve()
+        try:
+            resolved.relative_to(skills_root)
+        except ValueError:
+            errors.append(f"{skill_md.as_posix()} references path outside skills root: {rel_ref}")
+            continue
+        if not resolved.is_file():
             errors.append(f"{skill_md.as_posix()} references missing file: {rel_ref}")
 
 

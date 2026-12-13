@@ -17,14 +17,14 @@ Review a code diff with session-context-free subagents, verify every finding aga
 
 - Lenses **always** run in session-context-free subagents (zero build conversation history). If subagents are unavailable in this host, **HALT** and tell the user to enable subagents or run `work-review` in a fresh chat session.
 - Every lens gets **read-only repository access** (file read and code search) to verify surrounding invariants, and must **never** read `docs/work/`, edit files, run builds/tests, or launch nested subagents.
-- **Small, low-risk diff fast-path:** If the diff has fewer than ~50 changed lines and touches no `async`/threading, DI registrations, EF Core/SQL/migrations, endpoints/auth, or public APIs, launch **one combined subagent** that reads `{diff_file}` and checks edge cases, verification gaps, and intent/simplicity together (with `{request}` inline if available).
+- **Small, low-risk diff fast-path:** If the diff has fewer than ~50 changed lines and touches no async/threading/locks, DI/shared state, DB/ORM/SQL/migrations, endpoints/auth, or public APIs, launch **one combined subagent** that reads `{diff_file}` and checks edge cases, verification gaps, and intent/simplicity together (with `{request}` inline if available).
 - **Standard path (launch selected lenses in parallel):**
   - **Always on:**
     1. `{skill-root}/references/edge-case-claims.md` — pass `{diff_file}` only (zero prose). If reviewing an existing PR/summary narrative (`{claims}`), send `{claims}` only in a **second step** after the lens returns its code trace.
     2. `{skill-root}/references/verification-gap.md` — pass `{diff_file}` + inline `{request}` (`Request`, `Definition of Done`, `Out of scope`, when available).
     3. `{skill-root}/references/intent-simplicity.md` — pass `{diff_file}` + inline `{request}` (when available).
   - **Conditional (include when diff matches trigger):**
-    4. `{skill-root}/references/dotnet-runtime-data.md` — when diff touches `async`/`Task`/threading, DI registration, EF Core/SQL/migrations, or `IDisposable`/I/O streams.
+    4. `{skill-root}/references/runtime-concurrency-data.md` — when diff touches async/threading/locks, DI or shared mutable state, DB/ORM/SQL/transactions/migrations, or resource/handle/I/O lifetimes.
     5. `{skill-root}/references/security-compat.md` — when diff touches HTTP endpoints/controllers, auth/policies, query filters, external HTTP, DTOs/serialization, config/secrets, or DB migrations.
 
 ## Step 3: Evidence-Checked Triage

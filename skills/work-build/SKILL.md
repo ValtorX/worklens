@@ -28,6 +28,7 @@ Deliver a work item end-to-end in one shot: prepare, implement, verify, run `wor
   - `type: bug` (mandatory): write a failing reproduction test and observe it fail on the bug *before* editing production code, then fix until green.
   - `type: feature` with a pre-existing `work-plan` DoD: write the boundary test(s) and observe Red before implementing the core logic.
   - Small ad-hoc `type: feature` or `type: chore`: pragmatic one-shot build + boundary tests.
+- **Performance / optimization baseline:** When the request is a performance optimization (or DoD names a measurable metric), capture the "before" baseline measurement *before* editing code and re-measure after implementation.
 - Run all applicable verification checks until green. Leave `What Was Done & Why` unwritten until Step 4 so review lenses never see author prose.
 
 ## Step 3: Auto-Run `work-review`
@@ -40,8 +41,8 @@ Deliver a work item end-to-end in one shot: prepare, implement, verify, run `wor
 ## Step 4: Finalize Work Record
 
 Update the work file:
-- Fill in `## What Was Done & Why` (concise changes, tradeoffs, and rationale).
-- Fill in `## Verification & Review` (exact commands + post-patch pass counts, patched findings, and any unrelated pre-existing bugs reported).
+- Fill in `## What Was Done & Why` with short bullets covering key decisions, tradeoffs, and surprises — do not restate `Request` or narrate every modified symbol.
+- Fill in `## Verification & Review` (exact commands + post-patch pass counts, before → after metrics when applicable, patched findings, and any unrelated pre-existing bugs reported).
 - Check off completed `Definition of Done` items and set `status: done`.
 
 ## Step 5: Commit
@@ -49,4 +50,4 @@ Update the work file:
 - Refuse to commit or push code changes directly to `main`, `master`, or `develop`; never force-push.
 - Stage only this item's code, test, and (when not git-ignored) `docs/work/` files by explicit path — never `git add -f` ignored paths — and create one concise, attribution-free local commit.
 - Push the feature branch when asked or when a PR is approved. Always ask the user before opening a pull request to merge into a protected branch (permission to open a PR is not permission to merge it).
-- Close with the commit hash, verification summary, any unrelated pre-existing bugs (offering to file an ADO/GitHub issue), and remaining pending items if any.
+- Close with the commit hash, verification summary (including before → after numbers for optimizations), any unrelated pre-existing bugs (offering to file an ADO/GitHub issue), and remaining pending items if any.

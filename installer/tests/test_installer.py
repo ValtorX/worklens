@@ -585,7 +585,7 @@ class WorklensInstallerTests(unittest.TestCase):
                 reg_st2 = json.loads((tmp / ".worklens" / "registry.json").read_text(encoding="utf-8"))
                 self.assertEqual(reg_st2["projects"][str(stated.resolve())]["last_bmad_backup"], orig_custom_backup)
 
-            # Corrupt/truncated _bmad/.bmad-template-state.json stops migration with exit 2 before deleting anything.
+            # Corrupt/truncated or non-UTF-8 _bmad/.bmad-template-state.json stops migration with exit 2 before deleting anything.
             bad_state = tmp / "bad-state-bmad"
             bad_state.mkdir()
             _git_init(bad_state)
@@ -600,6 +600,15 @@ class WorklensInstallerTests(unittest.TestCase):
                         wl_install.main(["--template-root", str(WORKLENS_ROOT), "--from-bmad", "--non-interactive", "--no-shim", str(bad_state)]),
                         2,
                     )
+                (bad_state / "_bmad" / ".bmad-template-state.json").write_bytes(b"\xff\xfe\x00invalid-utf8")
+                err_utf8 = io.StringIO()
+                with redirect_stderr(err_utf8):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--from-bmad", "--non-interactive", "--no-shim", str(bad_state)]),
+                        2,
+                    )
+            self.assertIn(".bmad-template-state.json", err_utf8.getvalue())
+            self.assertIn("repair or remove it", err_utf8.getvalue())
             self.assertTrue((bad_state / "_bmad" / "custom" / "config.toml").is_file())
             self.assertTrue((bad_state / ".agents" / "skills" / "bmad-project-helper" / "SKILL.md").is_file())
 
@@ -639,6 +648,30 @@ class WorklensInstallerTests(unittest.TestCase):
                         )
             self.assertTrue((prior_q / "survive.txt").is_file())
             self.assertTrue((q_repo / "_bmad" / "custom" / "config.toml").is_file())
+
+            # If _bmad/ reappears before rollback runs, stderr reports the retained quarantine path.
+            q_reappear = tmp / "quarantine-reappear"
+            q_reappear.mkdir()
+            _git_init(q_reappear)
+            (q_reappear / "_bmad" / "custom").mkdir(parents=True)
+            (q_reappear / "_bmad" / "custom" / "config.toml").write_text('x = 2\n', encoding="utf-8")
+
+            def _recreate_bmad_and_fail(*_a, **_kw):
+                (q_reappear / "_bmad").mkdir(exist_ok=True)
+                raise OSError("checkpoint failed after _bmad reappeared")
+
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with mock.patch.object(wl_install, "record_migration_checkpoint", side_effect=_recreate_bmad_and_fail):
+                    err_q = io.StringIO()
+                    with redirect_stdout(io.StringIO()), redirect_stderr(err_q):
+                        self.assertEqual(
+                            wl_install.main(["--template-root", str(WORKLENS_ROOT), "--from-bmad", "--non-interactive", "--no-shim", str(q_reappear)]),
+                            1,
+                        )
+            self.assertIn("original runtime remains at", err_q.getvalue())
+            retained_qs = list(q_reappear.glob("._bmad.migrating-*"))
+            self.assertEqual(len(retained_qs), 1)
+            self.assertTrue((retained_qs[0] / "custom" / "config.toml").is_file())
 
             # Missing migration helper source fails initial migration before deleting _bmad/, and keeps resumed install pending.
             tpl_no_helper = tmp / "tpl-no-helper"

@@ -782,7 +782,7 @@ def _read_bmad_managed_skills(target: Path) -> set[str] | None:
         )
     try:
         data = json.loads(state_path.read_text(encoding="utf-8-sig"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError(
             f"Invalid BMad skill inventory at {state_path} ({exc}); repair or remove it before migrating."
         ) from exc
@@ -1045,12 +1045,19 @@ def migrate_from_bmad(
                 preserved_bmad_skills=preserved_skills,
             )
     except BaseException:
-        if quarantine_dir is not None and quarantine_dir.exists() and not bmad_dir.exists():
-            try:
-                quarantine_dir.rename(bmad_dir)
-            except OSError as rb_exc:
+        if quarantine_dir is not None and quarantine_dir.exists():
+            if not bmad_dir.exists() and not _is_link_or_junction(bmad_dir):
+                try:
+                    quarantine_dir.rename(bmad_dir)
+                except OSError as rb_exc:
+                    print(
+                        f"WARNING: Failed to restore _bmad/ from quarantine ({rb_exc}); "
+                        f"original runtime remains at {quarantine_dir}",
+                        file=sys.stderr,
+                    )
+            else:
                 print(
-                    f"WARNING: Failed to restore _bmad/ from quarantine ({rb_exc}); "
+                    f"WARNING: Could not restore _bmad/ because {bmad_dir} already exists; "
                     f"original runtime remains at {quarantine_dir}",
                     file=sys.stderr,
                 )

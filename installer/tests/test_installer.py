@@ -30,14 +30,16 @@ CURRENT_VERSION = wl_install.manifest_version(wl_install.load_manifest(WORKLENS_
 
 
 def _git_init(repo: Path, branch: str = "main") -> None:
-    subprocess.run(["git", "-C", str(repo), "init", "-b", branch], check=True, capture_output=True)
-    subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test User"], check=True, capture_output=True)
-    subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True, capture_output=True)
+    env = wl_install._clean_git_env()
+    subprocess.run(["git", "-C", str(repo), "init", "-b", branch], env=env, check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test User"], env=env, check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], env=env, check=True, capture_output=True)
 
 
 def _git_commit_all(repo: Path, msg: str) -> None:
-    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, capture_output=True)
-    subprocess.run(["git", "-C", str(repo), "commit", "-m", msg], check=True, capture_output=True)
+    env = wl_install._clean_git_env()
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], env=env, check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-m", msg], env=env, check=True, capture_output=True)
 
 
 class WorklensInstallerTests(unittest.TestCase):
@@ -210,6 +212,59 @@ class WorklensInstallerTests(unittest.TestCase):
             mono_ex_after = (mono / ".git" / "info" / "exclude").read_text(encoding="utf-8")
             self.assertNotIn("/packages/a/", mono_ex_after)
             self.assertIn("/packages/b/.agents/skills/work-build/", mono_ex_after)
+
+            # Project path with gitignore metacharacters (e.g. packages/a[1]) escapes brackets so git check-ignore matches only a[1].
+            sub_brk = mono / "packages" / "a[1]"
+            sub_brk.mkdir(parents=True)
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--non-interactive", "--no-shim", str(sub_brk)]),
+                        0,
+                    )
+            mono_ex_brk = (mono / ".git" / "info" / "exclude").read_text(encoding="utf-8")
+            self.assertIn("/packages/a\\[1\\]/.agents/skills/work-build/", mono_ex_brk)
+            ci_match = wl_install.run_git(mono, "check-ignore", "packages/a[1]/.agents/skills/work-build/SKILL.md")
+            ci_other = wl_install.run_git(mono, "check-ignore", "packages/a1/.agents/skills/work-build/SKILL.md")
+            self.assertIsNotNone(ci_match)
+            self.assertEqual(ci_match.returncode, 0)
+            self.assertIsNotNone(ci_other)
+            self.assertNotEqual(ci_other.returncode, 0)
+
+            # Overlapping worklens exclude blocks fail closed with exit 2 without rewriting .git/info/exclude.
+            overlap_ex = (
+                "# >>> worklens [packages/a] (managed; do not edit manually)\n"
+                "/packages/a/.agents/skills/work-build/\n"
+                "# >>> worklens [packages/b] (managed; do not edit manually)\n"
+                "/packages/b/.agents/skills/work-build/\n"
+                "# <<< worklens [packages/b]\n"
+                "# <<< worklens [packages/a]\n"
+            )
+            (mono / ".git" / "info" / "exclude").write_text(overlap_ex, encoding="utf-8")
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stderr(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "uninstall", str(sub_a)]),
+                        2,
+                    )
+            self.assertEqual((mono / ".git" / "info" / "exclude").read_text(encoding="utf-8"), overlap_ex)
+
+            # Inherited GIT_DIR / GIT_WORK_TREE pointing to repo A must NOT hijack local install on repo B.
+            repo_a = tmp / "repo-a"
+            repo_b = tmp / "repo-b"
+            repo_a.mkdir()
+            repo_b.mkdir()
+            _git_init(repo_a)
+            _git_init(repo_b)
+            hook_env = {**self._env(tmp), "GIT_DIR": str(repo_a / ".git"), "GIT_WORK_TREE": str(repo_a)}
+            with mock.patch.dict(os.environ, hook_env, clear=False):
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--non-interactive", "--no-shim", str(repo_b)]),
+                        0,
+                    )
+            self.assertIn("/.agents/skills/work-build/", (repo_b / ".git" / "info" / "exclude").read_text(encoding="utf-8"))
+            self.assertNotIn("worklens", (repo_a / ".git" / "info" / "exclude").read_text(encoding="utf-8"))
 
     def test_fresh_clone_mode_inference_and_retired_skills_and_downgrade_guard(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_str:
@@ -493,7 +548,8 @@ class WorklensInstallerTests(unittest.TestCase):
             self.assertEqual(rc_bare, 0)
             self.assertFalse((bare_bmad / ".agents" / "skills" / "work-migrate-bmad").exists())
 
-            # State-tracked BMad migration preserves project-owned bmad-* skills not listed in _bmad/.bmad-template-state.json.
+            # State-tracked BMad migration preserves project-owned bmad-* skills across doctor and --from-bmad retries,
+            # and retains the custom backup pointer in last_bmad_backup.
             stated = tmp / "stated-bmad"
             stated.mkdir()
             _git_init(stated)
@@ -512,10 +568,92 @@ class WorklensInstallerTests(unittest.TestCase):
                         wl_install.main(["--template-root", str(WORKLENS_ROOT), "--from-bmad", "--non-interactive", "--no-shim", str(stated)]),
                         0,
                     )
-            self.assertFalse((stated / ".agents" / "skills" / "bmad-build").exists())
-            self.assertTrue((stated / ".agents" / "skills" / "bmad-project-helper" / "SKILL.md").is_file())
+                self.assertFalse((stated / ".agents" / "skills" / "bmad-build").exists())
+                self.assertTrue((stated / ".agents" / "skills" / "bmad-project-helper" / "SKILL.md").is_file())
+                reg_st1 = json.loads((tmp / ".worklens" / "registry.json").read_text(encoding="utf-8"))
+                orig_custom_backup = reg_st1["projects"][str(stated.resolve())]["last_bmad_backup"]
+                self.assertTrue((Path(orig_custom_backup) / "custom" / "config.toml").is_file())
 
-            # Recoverable helper checkpoint: failure after _bmad/ removal leaves pending_bmad_helper + last_bmad_backup; retry resumes.
+                # doctor passes (exit 0) and a --from-bmad retry keeps bmad-project-helper AND orig_custom_backup.
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "doctor", str(stated)]), 0)
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--from-bmad", "--non-interactive", "--no-shim", str(stated)]),
+                        0,
+                    )
+                self.assertTrue((stated / ".agents" / "skills" / "bmad-project-helper" / "SKILL.md").is_file())
+                reg_st2 = json.loads((tmp / ".worklens" / "registry.json").read_text(encoding="utf-8"))
+                self.assertEqual(reg_st2["projects"][str(stated.resolve())]["last_bmad_backup"], orig_custom_backup)
+
+            # Corrupt/truncated _bmad/.bmad-template-state.json stops migration with exit 2 before deleting anything.
+            bad_state = tmp / "bad-state-bmad"
+            bad_state.mkdir()
+            _git_init(bad_state)
+            (bad_state / "_bmad" / "custom").mkdir(parents=True)
+            (bad_state / "_bmad" / "custom" / "config.toml").write_text('x = 1\n', encoding="utf-8")
+            (bad_state / "_bmad" / ".bmad-template-state.json").write_text('{"managed_skills": [', encoding="utf-8")
+            (bad_state / ".agents" / "skills" / "bmad-project-helper").mkdir(parents=True)
+            (bad_state / ".agents" / "skills" / "bmad-project-helper" / "SKILL.md").write_text("# Keep\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stderr(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--from-bmad", "--non-interactive", "--no-shim", str(bad_state)]),
+                        2,
+                    )
+            self.assertTrue((bad_state / "_bmad" / "custom" / "config.toml").is_file())
+            self.assertTrue((bad_state / ".agents" / "skills" / "bmad-project-helper" / "SKILL.md").is_file())
+
+            # Malformed bmad-template marker in AGENTS.md fails preflight with exit 2 BEFORE deleting _bmad/ or skills.
+            bad_markers = tmp / "bad-bmad-markers"
+            bad_markers.mkdir()
+            _git_init(bad_markers)
+            (bad_markers / "_bmad" / "custom").mkdir(parents=True)
+            (bad_markers / "_bmad" / "custom" / "config.toml").write_text('x = 1\n', encoding="utf-8")
+            (bad_markers / ".agents" / "skills" / "bmad-build").mkdir(parents=True)
+            (bad_markers / ".agents" / "skills" / "bmad-build" / "SKILL.md").write_text("# BMad\n", encoding="utf-8")
+            (bad_markers / "AGENTS.md").write_text("<!-- bmad-template:start -->\nUnclosed\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stderr(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--from-bmad", "--non-interactive", "--no-shim", str(bad_markers)]),
+                        2,
+                    )
+            self.assertTrue((bad_markers / "_bmad" / "custom" / "config.toml").is_file())
+            self.assertTrue((bad_markers / ".agents" / "skills" / "bmad-build" / "SKILL.md").is_file())
+
+            # Pre-existing quarantine directory is preserved (never deleted); checkpoint write failure rolls back _bmad/.
+            q_repo = tmp / "quarantine-repo"
+            q_repo.mkdir()
+            _git_init(q_repo)
+            prior_q = q_repo / f"._bmad.migrating-{os.getpid()}"
+            prior_q.mkdir()
+            (prior_q / "survive.txt").write_text("keep prior quarantine", encoding="utf-8")
+            (q_repo / "_bmad" / "custom").mkdir(parents=True)
+            (q_repo / "_bmad" / "custom" / "config.toml").write_text('x = 1\n', encoding="utf-8")
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with mock.patch.object(wl_install, "record_migration_checkpoint", side_effect=OSError("disk full")):
+                    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                        self.assertEqual(
+                            wl_install.main(["--template-root", str(WORKLENS_ROOT), "--from-bmad", "--non-interactive", "--no-shim", str(q_repo)]),
+                            1,
+                        )
+            self.assertTrue((prior_q / "survive.txt").is_file())
+            self.assertTrue((q_repo / "_bmad" / "custom" / "config.toml").is_file())
+
+            # Missing migration helper source fails initial migration before deleting _bmad/, and keeps resumed install pending.
+            tpl_no_helper = tmp / "tpl-no-helper"
+            shutil.copytree(WORKLENS_ROOT, tpl_no_helper, ignore=shutil.ignore_patterns(".git", ".agents", "__pycache__"))
+            shutil.rmtree(tpl_no_helper / "migration")
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(tpl_no_helper), "--from-bmad", "--non-interactive", "--no-shim", str(q_repo)]),
+                        2,
+                    )
+            self.assertTrue((q_repo / "_bmad" / "custom" / "config.toml").is_file())
+
+            # Recoverable helper checkpoint: failure after _bmad/ removal leaves pending_bmad_helper + last_bmad_backup;
+            # missing helper source on resume fails & keeps pending; valid template resumes cleanly.
             resumable = tmp / "resumable-bmad"
             resumable.mkdir()
             _git_init(resumable)
@@ -535,7 +673,16 @@ class WorklensInstallerTests(unittest.TestCase):
                 self.assertTrue(Path(entry_mid["last_bmad_backup"]).is_dir())
                 saved_backup = entry_mid["last_bmad_backup"]
 
-                # Re-running without --from-bmad automatically installs the pending helper and preserves last_bmad_backup.
+                # Resume with missing helper source fails and keeps pending_bmad_helper=True.
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    rc_missing_res = wl_install.main(
+                        ["--template-root", str(tpl_no_helper), "--non-interactive", "--no-shim", str(resumable)]
+                    )
+                self.assertEqual(rc_missing_res, 2)
+                reg_still = json.loads((tmp / ".worklens" / "registry.json").read_text(encoding="utf-8"))
+                self.assertTrue(reg_still["projects"][str(resumable.resolve())]["pending_bmad_helper"])
+
+                # Re-running with valid template installs the pending helper and preserves last_bmad_backup.
                 with redirect_stdout(io.StringIO()):
                     rc_res = wl_install.main(
                         ["--template-root", str(WORKLENS_ROOT), "--non-interactive", "--no-shim", str(resumable)]
@@ -675,15 +822,15 @@ class WorklensInstallerTests(unittest.TestCase):
 
             _set_fixture_ver("0.1.0")
             _git_commit_all(remote_src, "release 0.1.0")
-            subprocess.run(["git", "-C", str(remote_src), "tag", "v0.1.0"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(remote_src), "tag", "v0.1.0"], env=wl_install._clean_git_env(), check=True, capture_output=True)
 
             _set_fixture_ver("0.2.0-rc.1")
             _git_commit_all(remote_src, "rc 0.2.0-rc.1")
-            subprocess.run(["git", "-C", str(remote_src), "tag", "v0.2.0-rc.1"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(remote_src), "tag", "v0.2.0-rc.1"], env=wl_install._clean_git_env(), check=True, capture_output=True)
 
             _set_fixture_ver("0.2.0+build.5")
             _git_commit_all(remote_src, "build metadata 0.2.0+build.5")
-            subprocess.run(["git", "-C", str(remote_src), "tag", "v0.2.0+build.5"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(remote_src), "tag", "v0.2.0+build.5"], env=wl_install._clean_git_env(), check=True, capture_output=True)
 
             _set_fixture_ver("0.3.0")
             _git_commit_all(remote_src, "untagged main 0.3.0")
@@ -722,13 +869,15 @@ class WorklensInstallerTests(unittest.TestCase):
                 encoding="utf-8",
             )
             _git_commit_all(rc_only_remote, "stable 0.1.0")
-            subprocess.run(["git", "-C", str(rc_only_remote), "tag", "v0.1.0"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(rc_only_remote), "tag", "v0.1.0"], env=wl_install._clean_git_env(), check=True, capture_output=True)
             rc_m.write_text(
                 re.sub(r'(?m)^version\s*=\s*"[^"]+"', 'version = "0.2.0-rc.1"', rc_m.read_text(encoding="utf-8"), count=1),
                 encoding="utf-8",
             )
             _git_commit_all(rc_only_remote, "rc 0.2.0-rc.1")
-            subprocess.run(["git", "-C", str(rc_only_remote), "tag", "v0.2.0-rc.1"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(rc_only_remote), "tag", "v0.2.0-rc.1"], env=wl_install._clean_git_env(), check=True, capture_output=True)
+            # Also publish a tag containing cmd metacharacters (&) to prove tag filtering rejects it before cmd.exe parsing.
+            subprocess.run(["git", "-C", str(rc_only_remote), "tag", "v9.0.0&echo_injected"], env=wl_install._clean_git_env(), check=True, capture_output=True)
 
             target = tmp / "R&D target"
             target.mkdir()

@@ -315,9 +315,11 @@ if errorlevel 1 (
 if defined WORKLENS_REF goto :checkout_explicit_ref
 
 set "LATEST_TAG="
-for /f "delims=" %%T in ('""%%WL_GIT_EXE%%" -C "%%REPO_DIR%%" -c versionsort.suffix=- tag -l "v[0-9]*.[0-9]*.[0-9]*" --sort=-v:refname" 2^>nul') do (
-    if not defined LATEST_TAG call :accept_stable_tag "%%T"
+set "WL_TAG_PS=$ErrorActionPreference='SilentlyContinue'; foreach ($t in (& $env:WL_GIT_EXE -C $env:REPO_DIR -c versionsort.suffix=- tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname)) { if ($t -match '^v[0-9]+\.[0-9]+\.[0-9]+(\+[0-9A-Za-z.-]+)?$') { Write-Output $t; break } }"
+for /f "usebackq delims=" %%T in (`"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command iex $env:WL_TAG_PS`) do (
+    if not defined LATEST_TAG set "LATEST_TAG=%%T"
 )
+set "WL_TAG_PS="
 if not defined LATEST_TAG goto :checkout_main_fallback
 
 call :validate_git_ref LATEST_TAG
@@ -495,11 +497,6 @@ if "!TTS_VAL:~-1!"=="\" if not "!TTS_VAL!"=="\" if not "!TTS_VAL:~-2!"==":\" (
 )
 for /f "delims=" %%V in ("!TTS_VAL!") do endlocal & set "%TTS_VAR%=%%V" & goto :eof
 endlocal & goto :eof
-
-:accept_stable_tag
-set "AST_TAG=%~1"
-if "%AST_TAG:-=%"=="%AST_TAG%" set "LATEST_TAG=%AST_TAG%"
-goto :eof
 
 rem ----------------------------------------------------------------------------
 rem Helper: Validate git ref/tag name against safe allowlist (blocks injection & leading -)

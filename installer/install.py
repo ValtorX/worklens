@@ -960,10 +960,10 @@ def migrate_from_bmad(
     migration_skill: str,
     bmad_info: dict[str, Any],
     registry_path: Path,
-) -> tuple[str | None, bool]:
+) -> tuple[str | None, bool, bool]:
     """Execute safe BMad -> worklens runtime migration without touching `_bmad-output/` or unmanaged skills.
 
-    Returns `(backup_dir_or_None, backup_has_custom)`.
+    Returns `(backup_dir_or_None, backup_has_custom, helper_installed)`.
     Validates inventory, markers, confinement, and required helper source before any destructive step;
     atomically quarantines `_bmad/` and keeps rollback active through checkpoint publication.
     """
@@ -1130,7 +1130,7 @@ def migrate_from_bmad(
         _install_migration_helper(target, template_root, migration_skill, backup_dir=str(backup_dir) if backup_dir else None)
         record_migration_checkpoint(registry_path, target, pending_helper=False)
 
-    return (str(backup_dir) if backup_dir is not None else None), backup_has_custom
+    return (str(backup_dir) if backup_dir is not None else None), backup_has_custom, needs_helper
 
 
 def _install_migration_helper(
@@ -1267,6 +1267,7 @@ def cmd_install(template_root: Path, target: Path, args: argparse.Namespace) -> 
     # Automatic BMad detection & optional/explicit migration
     backup_dir: str | None = None
     backup_has_custom = True
+    helper_synced = False
     prior_reg_pre = get_registered_project(registry_path, target)
     bmad_info = detect_bmad_presence(target, preserved_skills=_preserved_bmad_skills_from_reg(prior_reg_pre))
     if bmad_info["detected"] and not args.no_migrate_bmad:
@@ -1300,19 +1301,23 @@ def cmd_install(template_root: Path, target: Path, args: argparse.Namespace) -> 
 
         if should_migrate:
             print(f"Migrating BMad runtime in {target}...")
-            backup_dir, backup_has_custom = migrate_from_bmad(target, template_root, migration_skill, bmad_info, registry_path)
+            backup_dir, backup_has_custom, helper_synced = migrate_from_bmad(
+                target, template_root, migration_skill, bmad_info, registry_path
+            )
 
     # Resume pending migration helper installation if an earlier migration failed after deleting _bmad/
     prior_reg = get_registered_project(registry_path, target)
     resumed_helper = False
-    helper_synced = False
-    prior_backup = str(prior_reg["last_bmad_backup"]) if (prior_reg and prior_reg.get("last_bmad_backup")) else None
+    raw_prior_backup = str(prior_reg["last_bmad_backup"]) if (prior_reg and prior_reg.get("last_bmad_backup")) else None
+    live_prior_backup = (
+        raw_prior_backup if (raw_prior_backup and (Path(raw_prior_backup) / "custom").is_dir()) else None
+    )
     if prior_reg and prior_reg.get("pending_bmad_helper") and not args.no_migrate_bmad:
         _install_migration_helper(
             target,
             template_root,
             migration_skill,
-            backup_dir=prior_backup,
+            backup_dir=live_prior_backup,
         )
         resumed_helper = True
         helper_synced = True
@@ -1327,20 +1332,20 @@ def cmd_install(template_root: Path, target: Path, args: argparse.Namespace) -> 
         sync_directory(template_root / "skills" / skill, _assert_child_within(target, skills_dst, skill))
 
     # 1b. Refresh an already-installed migration helper on sync (or reinstall on explicit --from-bmad
-    #     for already-migrated repos that still have _bmad-output/ or a recorded backup).
+    #     for already-migrated repos that still have _bmad-output/ or a live backed-up custom/ dir).
     if migration_skill and not args.no_migrate_bmad and not helper_synced:
         existing_helper = _assert_child_within(target, skills_dst, migration_skill)
         should_refresh_helper = existing_helper.is_dir() or (
             args.from_bmad
             and not bmad_info["detected"]
-            and bool(bmad_info["has_bmad_output"] or prior_backup)
+            and bool(bmad_info["has_bmad_output"] or live_prior_backup)
         )
         if should_refresh_helper:
             _install_migration_helper(
                 target,
                 template_root,
                 migration_skill,
-                backup_dir=backup_dir or prior_backup,
+                backup_dir=live_prior_backup,
             )
 
     # 2. Remove retired skills listed in manifest.toml

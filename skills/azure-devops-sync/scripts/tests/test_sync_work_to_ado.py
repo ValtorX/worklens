@@ -263,6 +263,11 @@ class SyncWorkToAdoTests(unittest.TestCase):
                 "---\ntype: feature\nstatus: open\ncreated: 2026-12-13\n---\n\n# Future Export\n",
                 encoding="utf-8",
             )
+            # Also include a digit-prefixed slug matching WORK_ITEM_FILE_RE to prove _dated_folders() skips _backlog/.
+            (backlog / "404-error-page.md").write_text(
+                "---\ntype: bug\nstatus: open\ncreated: 2026-12-13\n---\n\n# 404 Error Page\n",
+                encoding="utf-8",
+            )
             _write_work_file(folder, "01-invoice-api.md", item_id="01", item_type="feature", title="Invoice API")
             _write_work_file(folder, "02-fix-tax.md", item_id="02", item_type="bug", status="done", title="Fix tax rounding")
             _write_work_file(

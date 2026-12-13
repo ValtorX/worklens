@@ -12,7 +12,7 @@ Use this temporary helper after `worklens-sync --from-bmad` has migrated the run
 ## Step 1: Read-Only Inventory (Write Nothing Yet)
 
 1. **Locate backup & storage layout:**
-   - Find the verified `_bmad/custom/` backup under `%USERPROFILE%\.worklens\backups\<repo>-<timestamp>\custom\` (also recorded as `last_bmad_backup` in `%USERPROFILE%\.worklens\registry.json`, or shown by `worklens-sync doctor`).
+   - Find the verified `_bmad/custom/` backup under `%WORKLENS_CACHE_ROOT%\backups\<repo>-<timestamp>\custom\` (default `%USERPROFILE%\.worklens\backups\...`; also recorded as `last_bmad_backup` in `registry.json`, or shown by `worklens-sync doctor`).
    - Inspect `_bmad-output/` read-only and check whether `_bmad-output/.git` is a nested repository or worktree.
    - Determine whether `docs/work/` is committed, git-ignored (`git check-ignore -q docs/work`), or a symlink/nested repo, and whether the repository where `docs/work/` will be committed is **public**.
    - Check `git worktree list` for linked worktrees that carry their own older `AGENTS.md` or BMad references (report them; **never** edit other worktrees, as another agent may be working there).
@@ -52,18 +52,19 @@ Route each approved item by state:
 | Built, waiting on someone else | `docs/work/_backlog/<slug>.md` (`status: waiting`, with `Waiting on:` stating who/what it waits on and what to do after) |
 | Done or dropped | Stays in the `_bmad-output/` archive |
 
-- Follow the work-record format (`work-plan`) and backlog format (`.agents/skills/work-plan/references/backlog.md`).
+- Follow the work-record format (`work-plan`, putting known facts and `_bmad-output/` source links under `- **Clarified:**`) and backlog format (`.agents/skills/work-plan/references/backlog.md`, using `- **Known:**`).
+- Write migrated files in the current working tree without switching branches over uncommitted `worklens-sync` changes (if an in-progress branch already has its own commits, tell the user how to carry or cherry-pick the new dated folder onto that branch if needed).
 - Each migrated item must carry its goal, acceptance criteria, known facts, and the path/link to the original `_bmad-output/` record so it can be picked up without consulting the archive. Preserve `ado_work_item_id`, `ado_url`, and `ado_parent_id` in frontmatter if present. Omit secrets and personal data.
 - **Safe to run again:** Before creating a file, check existing `docs/work/_backlog/` and `docs/work/YYYY-MM-DD-*/` files (by slug, title, or source-record link) so re-runs never create duplicates. Output an old-item → new-location mapping.
-- Stage any committed records only by explicit path in the repository that owns `docs/work/` (never `git add -f` ignored paths).
+- Stage any committed records only by explicit path in the repository that owns `docs/work/` (never `git add -f` ignored paths), and commit once Steps 4–6 are approved by the user (rather than making half-finished commits mid-migration).
 
 ## Step 5: Audit Rules & `AGENTS.md`
 
 Compare all backed-up `project/*.toml` and `policies/*.md` files **and all of `AGENTS.md` outside `<!-- worklens:start ... -->` / `<!-- worklens:end -->`** against the active worklens rules inside the managed block. Show three explicit lists:
 
 1. **Rules to keep** — valuable repo-specific engineering/domain rules not covered by worklens.
-2. **Rules that contradict worklens** — e.g., an older push/commit or workflow rule conflicting with the managed block.
-3. **Rules that worklens drops or changes** — former BMad policies the project relied on that differ from worklens defaults.
+2. **Rules that contradict worklens or reference removed BMad paths** — e.g., an older push/commit or workflow rule conflicting with the managed block, or stale references to `_bmad/`, removed `bmad-*` skills, or BMad scripts.
+3. **Rules that worklens absorbs, drops, or changes** — distinguish former BMad policies already absorbed by worklens from policies that differ or are dropped.
 
 Let the user decide on lists 2 and 3, then edit `AGENTS.md` outside the managed block. Drop BMad workflow ceremony overrides and never copy personal `*.user.toml` or `config.toml` preferences into tracked files.
 

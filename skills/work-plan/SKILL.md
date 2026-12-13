@@ -59,10 +59,10 @@ For multi-item features, also write `00-overview.md` with the overall Request ("
 
 ## Commit the Plan
 
-Determine which repository owns `docs/work/`: if not git-ignored (`git check-ignore -q docs/work`), the outer repo owns it; if git-ignored, check whether `docs/work/` is its own Git work tree (`git -C docs/work rev-parse --show-toplevel` differs from the outer repo root).
+Determine which repository owns `docs/work/`: first check whether `docs/work/` (when present) is its own Git work tree (`git -C docs/work rev-parse --show-toplevel` differs from the outer repo root, independently of `git check-ignore`); otherwise check whether `docs/work/` is git-ignored (`git check-ignore -q docs/work`).
 
-- **Tracked in outer repo:** Stage **only** `docs/work/YYYY-MM-DD-<branch-slug>/` (plus the moved-from `docs/work/_backlog/<slug>.md` deletion when starting a tracked backlog item) by explicit path — never sweeping in unrelated edits — and create one attribution-free local commit: `docs: plan <branch-slug>` (or follow project commit conventions in `AGENTS.md` when specified).
 - **Nested `docs/work/` Git checkout:** Never create or switch branches inside `docs/work/` (HALT if `docs/work/` is on a detached HEAD). Stage only the new folder (plus any moved-from `_backlog/<slug>.md` deletion) by explicit path inside `docs/work/` (`git -C docs/work ...`, never `git add -f` in the outer repo) and commit on `docs/work/`'s current branch (`docs: plan <branch-slug>`, or project commit conventions in `AGENTS.md` when specified).
+- **Tracked in outer repo:** Stage **only** `docs/work/YYYY-MM-DD-<branch-slug>/` (plus the moved-from `docs/work/_backlog/<slug>.md` deletion when starting a tracked backlog item) by explicit path — never sweeping in unrelated edits — and create one attribution-free local commit: `docs: plan <branch-slug>` (or follow project commit conventions in `AGENTS.md` when specified).
 - **Git-ignored, not its own Git repo:** Leave it unstaged and never `git add -f`.
 
 Report the branch, created file(s), commit hash (if committed), and that `work-build` is ready to run.

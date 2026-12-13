@@ -477,6 +477,7 @@ class WorklensInstallerTests(unittest.TestCase):
                         ["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--from-bmad", "--non-interactive", "--no-shim", str(proj)]
                     )
             self.assertEqual(rc_mig, 0)
+            self.assertEqual(out_mig.getvalue().count("Installed conditional helper"), 1)
 
             # Verify external backup holds ALL of _bmad/custom/ AND prefix-matched removed-skills with exact matching content.
             reg = json.loads((tmp / ".worklens" / "registry.json").read_text(encoding="utf-8"))
@@ -525,6 +526,28 @@ class WorklensInstallerTests(unittest.TestCase):
             ctx_text = (ctx_only / "AGENTS.md").read_text(encoding="utf-8")
             self.assertIn("Keep context.", ctx_text)
             self.assertNotIn("bmad:context", ctx_text)
+            # Re-running --from-bmad on an already-migrated repo with neither _bmad-output/ nor custom backup does not install helper.
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--from-bmad", "--non-interactive", "--no-shim", str(ctx_only)]),
+                        0,
+                    )
+            self.assertFalse((ctx_only / ".agents" / "skills" / "work-migrate-bmad").exists())
+
+            # Fresh clone with ONLY _bmad-output/ (no _bmad/, no registry last_bmad_backup) installs helper on --from-bmad.
+            out_only = tmp / "bmad-output-only"
+            out_only.mkdir()
+            _git_init(out_only)
+            (out_only / "_bmad-output").mkdir()
+            (out_only / "_bmad-output" / "deferred-work.md").write_text("# Deferred\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--from-bmad", "--non-interactive", "--no-shim", str(out_only)]),
+                        0,
+                    )
+            self.assertTrue((out_only / ".agents" / "skills" / "work-migrate-bmad" / "SKILL.md").is_file())
 
             # Conflicting --from-bmad and --no-migrate-bmad returns exit 2.
             with mock.patch.dict(os.environ, self._env(tmp), clear=False):
@@ -761,6 +784,15 @@ class WorklensInstallerTests(unittest.TestCase):
                     "<!-- refreshed-marker -->",
                     (resumable / ".agents" / "skills" / "work-migrate-bmad" / "SKILL.md").read_text(encoding="utf-8"),
                 )
+                # If the external backup directory was deleted and no _bmad-output/ exists, --from-bmad does not reinstall helper.
+                shutil.rmtree(resumable / ".agents" / "skills" / "work-migrate-bmad")
+                shutil.rmtree(Path(saved_backup))
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(tpl_updated), "--from-bmad", "--non-interactive", "--no-shim", str(resumable)]),
+                        0,
+                    )
+                self.assertFalse((resumable / ".agents" / "skills" / "work-migrate-bmad").exists())
 
     def test_doctor_update_all_and_uninstall(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_str:
@@ -1127,6 +1159,14 @@ class WorklensInstallerTests(unittest.TestCase):
             s3b.write_text(s3b.read_text(encoding="utf-8") + "\nSee [missing](../work-plan/references/nope.md)\n", encoding="utf-8")
             with redirect_stderr(io.StringIO()):
                 self.assertEqual(wl_maintain.cmd_check(t3b), 1)
+
+            t3c = _mutated_copy(tmp, "escapelink")
+            s3c = t3c / "skills" / "work-build" / "SKILL.md"
+            s3c.write_text(s3c.read_text(encoding="utf-8") + "\nSee [escape](../work-plan/references/../../../README.md)\n", encoding="utf-8")
+            err3c = io.StringIO()
+            with redirect_stderr(err3c):
+                self.assertEqual(wl_maintain.cmd_check(t3c), 1)
+            self.assertIn("outside skills root", err3c.getvalue())
 
             # 4. Dogfood drift in references/ (not only SKILL.md)
             t4 = _mutated_copy(tmp, "drift")

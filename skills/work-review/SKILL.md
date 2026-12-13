@@ -10,8 +10,8 @@ Review a code diff with session-context-free subagents, verify every finding aga
 ## Step 1: Prepare Diff & Mutation Guard
 
 1. Identify review scope (uncommitted diff by default, or the specified commit range / branch diff).
-2. Write the unified diff — including untracked files from `git ls-files --others --exclude-standard` for uncommitted reviews, and **excluding `docs/work/`** — to a uniquely named file in OS temp (`%TEMP%` or `$TMPDIR`), never inside the repo. Set `{diff_file}` to its absolute path.
-3. Compute a pre-review working-tree content digest over `git diff HEAD` plus the sorted paths and SHA-256 hashes of untracked files from `git ls-files --others --exclude-standard` (never hashing ignored `.NET` `bin/`/`obj/` outputs). After all lenses return, recompute this digest; if it changed, **HALT loudly** and report that a read-only lens mutated the working tree.
+2. Write the unified diff — including untracked source/test files from `git ls-files --others --exclude-standard` for uncommitted reviews (skipping binary/cache artifacts such as `.NET` `bin/`/`obj/` and Python `__pycache__`/`.pyc`), and **excluding `docs/work/`** — to a uniquely named file in OS temp (`%TEMP%` or `$TMPDIR`), never inside the repo. Set `{diff_file}` to its absolute path.
+3. Compute a pre-review working-tree content digest over `git diff HEAD` plus the sorted paths and SHA-256 hashes of untracked files from `git ls-files --others --exclude-standard` (skipping ignored/cache artifacts such as `bin/`, `obj/`, `__pycache__/`). After all lenses return, recompute this digest; if it changed, **HALT loudly** and report that a read-only lens mutated the working tree.
 
 ## Step 2: Launch Session-Context-Free Lenses
 
@@ -25,7 +25,7 @@ Review a code diff with session-context-free subagents, verify every finding aga
     3. `{skill-root}/references/intent-simplicity.md` — pass `{diff_file}` + inline `{request}`, `{fixed_older_bugs}`, and `{removed_tests}`, when available.
   - **Conditional (include when diff matches trigger):**
     4. `{skill-root}/references/runtime-concurrency-data.md` — when diff touches async/threading/locks, DI or shared mutable state, DB/ORM/SQL/transactions/migrations, or resource/handle/I/O lifetimes.
-    5. `{skill-root}/references/security-compat.md` — when diff touches HTTP endpoints/controllers, auth/policies, query filters, external HTTP, DTOs/serialization, config/secrets, or DB migrations.
+    5. `{skill-root}/references/security-compat.md` — when diff touches HTTP endpoints/controllers, public APIs, auth/policies, query filters, external HTTP, DTOs/serialization, config/secrets, or DB migrations.
 
 ## Step 3: Evidence-Checked Triage
 

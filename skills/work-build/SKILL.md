@@ -11,19 +11,19 @@ Deliver a work item end-to-end in one shot: prepare, implement, verify, run `wor
 
 1. Read `AGENTS.md` (when present). If the repo contains `*.sln` or `*.csproj`, read `{skill-root}/references/dotnet.md`.
 2. Resolve the target (raw prompt, `docs/work/_backlog/<slug>.md` item, item number/range, branch/folder name, or explicit `.md` path):
-   - **Backlog item (`docs/work/_backlog/<slug>.md`):** Read [../work-plan/references/backlog.md](../work-plan/references/backlog.md), check local and remote branches for a `<slug>` collision (HALT and name the branch if already taken), create the feature branch off the protected branch (or use current feature branch if explicitly asked), move (never copy) the file to `docs/work/YYYY-MM-DD-<branch-slug>/NN-<slug>.md` with `id` and `status: planned`, and continue. Do not list remaining `_backlog/` items unless asked.
+   - **Backlog item (`docs/work/_backlog/<slug>.md`):** Read [../work-plan/references/backlog.md](../work-plan/references/backlog.md), verify the working tree is clean and no other local/remote branch holds `<slug>` (HALT and name the branch if taken), create the feature branch off the protected branch (or use current feature branch if explicitly asked), move (`git mv` when tracked, never copy) the file to `docs/work/YYYY-MM-DD-<branch-slug>/NN-<slug>.md` with `id` and `status: planned`, and continue. Do not list remaining `_backlog/` items unless asked.
    - **Detached HEAD** with no explicit `docs/work/<folder>` path: HALT and ask the user to check out a branch or provide the path.
    - **Protected branch (`main`, `master`, `develop`)** with a new prompt: require a clean working tree (HALT if dirty), derive a short branch (`feat/<slug>` or `fix/<slug>`; append `-2` only if the local/remote branch or today's exact folder exists), run `git checkout -b <branch>`, and create `docs/work/YYYY-MM-DD-<branch-slug>/01-<slug>.md` (flattening `/` and Windows-unsafe chars to `-`, 48-char cap on `<branch-slug>` and `<slug>`).
    - **Existing feature branch:** Match the newest `docs/work/YYYY-MM-DD-<branch-slug>/` folder (ask if unclear; create today's folder for a raw prompt if none exists). Load `00-overview.md` if present.
    - **Multiple pending items:** If `{skill-root}/references/batch-mode.md` exists and multiple items are targeted, follow it. Otherwise select the `blocked` item first or else the first `planned` item, finish and commit it, then stop and list remaining pending items.
 3. **Resume vs. clean-tree check:**
    - If the selected item has `status: blocked`: read `## Blocked` (step, pass, question/decision, unapplied findings), fold the user's answer into `Request` (`Clarified:`), delete `## Blocked`, keep its dirty files in place, and resume at the recorded step.
-   - If non-`blocked` and unexpected dirty files exist outside this work folder: HALT and ask the user (commit, stash, or abort). If only planned files inside this work folder are uncommitted (and `docs/work/` is not git-ignored), stage only that folder by explicit path and commit them first (`docs: plan <branch-slug>`).
+   - If non-`blocked` and unexpected dirty files exist outside this work folder (excluding an intentional `docs/work/_backlog/<slug>.md` move deletion just performed in step 2): HALT and ask the user (commit, stash, or abort). If *pre-existing* planned files inside this work folder (e.g., left uncommitted by `work-plan`) or a just-moved tracked backlog item are uncommitted and `docs/work/` is not git-ignored, stage only that folder (plus any moved-from `docs/work/_backlog/<slug>.md` deletion) by explicit path and commit them first (`docs: plan <branch-slug>`). For a raw prompt that just created a single new work file, keep it uncommitted so Step 5 commits it with the implementation.
 4. Inspect the codebase before asking anything. **HALT only** on genuine behavioral ambiguity, contradiction, or missing prerequisite — never add an "approve plan?" checkpoint. Before halting, set `status: blocked` and write `## Blocked` (`Step`, `Open question / decision`, `Unapplied findings`).
 
 ## Step 2: Implement & Verify
 
-- Implement against `Request` and `Definition of Done`. If you encounter a verified pre-existing bug in code you work through, fix it in the same work (or HALT for `decision_needed` if the fix changes a public API, wire contract, schema, auth, or restricted file) rather than deferring it — without auditing unrelated parts of the repo.
+- Implement against `Request` and `Definition of Done`. If you encounter a verified pre-existing bug in code you work through, fix it in the same work (or set `status: blocked` + `## Blocked` and HALT for `decision_needed` if the fix changes a public API, wire contract, schema, auth, or restricted file) rather than deferring it — without auditing unrelated parts of the repo.
 - **Minimal high-level test order (every change, bugs included):**
   1. Find the high-level test that already runs this path.
   2. If it would already fail without the change, add nothing.
@@ -53,7 +53,7 @@ Update the work file:
 
 - Refuse to commit or push code changes directly to `main`, `master`, or `develop`; never force-push.
 - Stage only this item's files by explicit path — never `git add -f` ignored paths — and create attribution-free local commit(s):
-  - Commit the requested change (plus any bug caused or exposed by it and, when not git-ignored, the `docs/work/` file) as the main commit.
+  - Commit the requested change (plus any bug caused or exposed by it and, when not git-ignored, the `docs/work/` file and any uncommitted moved-from `docs/work/_backlog/<slug>.md` deletion) as the main commit.
   - Commit each unrelated older bug fix (with its test change) in its own separate commit on the same branch when cleanly separable; if it touches the same lines or cannot be staged cleanly without hunk-splitting (e.g., both changes extend the same test file), keep it in the main commit and note why in `Verification & Review`.
 - Push the feature branch when asked or when a PR is approved. Always ask the user before opening a pull request to merge into a protected branch (permission to open a PR is not permission to merge it).
 - Close with the commit hash(es), verification summary (including before → after numbers for optimizations), older bugs fixed, and remaining pending items if any.

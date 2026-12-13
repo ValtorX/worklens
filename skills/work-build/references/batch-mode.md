@@ -9,7 +9,7 @@ Loaded by `work-build` only when executing 2 or more work items in a `docs/work/
 3. Collect all `NN-*.md` files in ascending numeric order inside this dated branch folder whose `status` is not `done` (skipping `00-overview.md` and never reading `docs/work/_backlog/`).
 4. **Clean-tree / resume check:**
    - If the first pending item has `status: blocked`: fold the user's answer into `Request` (`Clarified:`), remove `## Blocked`, keep its uncommitted changes in place, and resume that item first.
-   - Otherwise, verify `git status` is clean. If the *only* uncommitted files are inside this `docs/work/YYYY-MM-DD-<branch-slug>/` folder (and `docs/work/` is not git-ignored), stage only that folder by explicit path and commit `docs: plan <branch-slug>` before starting. Halt on any other unexpected dirty files.
+   - Otherwise, verify `git status` is clean. If the *only* uncommitted files are inside this `docs/work/YYYY-MM-DD-<branch-slug>/` folder (plus any moved-from `docs/work/_backlog/<slug>.md` deletions) and `docs/work/` is not git-ignored, stage only those paths explicitly and commit `docs: plan <branch-slug>` before starting. Halt on any other unexpected dirty files.
 
 ## Per-Slice Orchestration (Flat, Non-Nested Subagents)
 

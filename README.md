@@ -60,12 +60,16 @@ Each item uses minimal 4-field frontmatter (`id`, `type`, `status`, `created`) a
 
 `worklens-sync.cmd` requires no admin rights, no pre-installed Python, no pre-installed Node.js, and no pre-installed Git. It bootstraps pinned `uv`, `PortableGit` (`%USERPROFILE%\.local\PortableGit`), and Python 3.12, caches `worklens` under `%USERPROFILE%\.worklens`, and syncs from the latest `v*` release tag by default:
 
+1. **Bootstrap once** from anywhere (adds `worklens-sync` to User `PATH` without touching your current directory):
+
 ```powershell
-# 1. Bootstrap once from anywhere (adds worklens-sync to User PATH without touching CWD):
 curl.exe -fsSLo "$env:TEMP\worklens-sync.cmd" https://github.com/ValtorX/worklens/releases/latest/download/worklens-sync.cmd
 if ($LASTEXITCODE -eq 0) { & "$env:TEMP\worklens-sync.cmd" }
+```
 
-# 2. Open a new terminal, cd into your project folder, and sync:
+2. **Open a new terminal**, `cd` into your project folder, and sync:
+
+```powershell
 worklens-sync                           # committed mode (default; latest v* release tag)
 worklens-sync --mode local              # local mode via .git/info/exclude
 worklens-sync --ref main                # opt-in to main branch instead of latest release tag

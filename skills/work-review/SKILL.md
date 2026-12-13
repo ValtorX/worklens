@@ -10,7 +10,7 @@ Review a code diff with session-context-free subagents, verify every finding aga
 ## Step 1: Prepare Diff & Mutation Guard
 
 1. Identify review scope (uncommitted diff by default, or the specified commit range / branch diff).
-2. Write the unified diff — including untracked source/test files from `git ls-files --others --exclude-standard` for uncommitted reviews (skipping binary/cache artifacts such as `.NET` `bin/`/`obj/` and Python `__pycache__`/`.pyc`), and **excluding `docs/work/`** — to a uniquely named file in OS temp (`%TEMP%` or `$TMPDIR`), never inside the repo. Set `{diff_file}` to its absolute path.
+2. Write the unified diff — including untracked files from `git ls-files --others --exclude-standard` for uncommitted reviews (skipping binary/cache artifacts such as `.NET` `bin/`/`obj/` and Python `__pycache__`/`.pyc`), and **excluding `docs/work/`** — to a uniquely named file in OS temp (`%TEMP%` or `$TMPDIR`), never inside the repo. Set `{diff_file}` to its absolute path.
 3. Compute a pre-review working-tree content digest over `git diff HEAD` plus the sorted paths and SHA-256 hashes of untracked files from `git ls-files --others --exclude-standard` (skipping ignored/cache artifacts such as `bin/`, `obj/`, `__pycache__/`). After all lenses return, recompute this digest; if it changed, **HALT loudly** and report that a read-only lens mutated the working tree.
 
 ## Step 2: Launch Session-Context-Free Lenses

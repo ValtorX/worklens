@@ -45,14 +45,15 @@ docs/work/
 
 Each item uses minimal 4-field frontmatter (`id`, `type`, `status`, `created`) and four sections: **Request**, **Definition of Done**, **What Was Done & Why**, and **Verification & Review**.
 
-## Measured Instruction Footprint (Stage 1a)
+## Measured Instruction Footprint (Stage 1)
 
 | Surface | Files | Lines | Bytes | Est. Tokens |
 | --- | ---: | ---: | ---: | ---: |
 | Always-on (`rules/agents-rules.md`) | 1 | 12 | 1,840 | ~460 |
 | Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 121 | 14,785 | ~3,697 |
+| Multi-slice batch add-on (`work-build/references/batch-mode.md`, loaded only for 2+ slices) | 1 | 30 | 3,474 | ~869 |
 | Per review lens subagent (isolated, 0 bytes in main session) | 1 | 20–27 | 2,009–2,393 | ~503–599 |
-| Entire Stage 1a kit (`rules/` + `skills/`) | 10 | 295 | 29,650 | ~7,413 |
+| Entire Stage 1 kit (`rules/` + `skills/`) | 11 | 325 | 33,124 | ~8,281 |
 
 ## Trying Stage 1a Manually (Dogfooding)
 
@@ -66,9 +67,8 @@ Then append the contents of `rules/agents-rules.md` to your target repository's 
 
 ## Roadmap
 
-- **Stage 1a (current):** Core single-item skills (`work-plan`, `work-build` + `dotnet.md`, `work-review` + 5 lenses) and lens benchmark against historical diffs (including escaped bugs from `fix:` commits).
-- **Stage 1b:** Multi-slice batch execution (`skills/work-build/references/batch-mode.md`).
-- **Stage 2:** `azure-devops-sync` adapted for `docs/work/` (monotonic `New`/`Active`/`Resolved` states, local `ado_sync_hash`, title-match duplicate guard, BMad tag→ID backfill).
+- **Stage 1a & 1b (complete):** Core skills (`work-plan`, `work-build` + `dotnet.md` + `batch-mode.md`, `work-review` + 5 lenses), dogfooded end-to-end on real multi-subsystem work.
+- **Stage 2 (in progress):** `azure-devops-sync` adapted for `docs/work/` (monotonic `New`/`Active`/`Resolved` states, local `ado_sync_hash`, title-match duplicate guard, BMad tag→ID backfill).
 - **Stage 3:** Zero-admin Windows `worklens-sync` bootstrapper + installer (`%USERPROFILE%\.local\PortableGit`, `%USERPROFILE%\.worklens\`, release-tag sync, versioned downgrade guard, and automatic BMad runtime migration).
 
 ## License

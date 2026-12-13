@@ -1,8 +1,8 @@
 ## Shared Worklens & Engineering Standards
 
 - **Worklens updates:** Re-run `worklens-sync` to update shared skills and rules; never hand-edit inside `<!-- worklens:start ... -->` / `<!-- worklens:end -->`.
-- **Work records:** Track non-trivial requests in `docs/work/YYYY-MM-DD-<branch-slug>/01-<slug>.md` (normalized `/` to `-`, optional `00-overview.md`). External trackers (Azure DevOps / GitHub Issues) hold the backlog.
-- **Verification & review:** Run real verification checks before claiming done. Fix verified bugs caused or exposed by the current change; report unrelated pre-existing bugs in the summary and offer to file an issue rather than silently deferring or expanding scope.
+- **Work records:** Track active/completed work in `docs/work/YYYY-MM-DD-<branch-slug>/01-<slug>.md` (normalized `/` to `-`, optional `00-overview.md`) and unstarted or waiting items in `docs/work/_backlog/<slug>.md`. External trackers (Azure DevOps / GitHub Issues) are optional.
+- **Verification & review:** Run real verification checks before claiming done. Fix every verified bug encountered during work (including pre-existing ones), never deferring it to an issue or backlog; stop and ask only when the fix requires a contract, API, schema, auth, or policy-restricted decision.
 - **Git safety & hygiene:**
   - Never run destructive git commands (`git clean`, `git reset --hard`, `git checkout .`) or force-push; use `git stash` instead.
   - Never commit or push code, test, build, or CI changes directly to protected branches (`main`, `master`, `develop`). Strictly non-code updates (`docs/`, `README.md`, `AGENTS.md`, synced `.agents/`) may be committed and pushed directly on `main` (fall back to a feature branch if remote branch protection blocks it).

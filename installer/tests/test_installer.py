@@ -945,9 +945,14 @@ class WorklensInstallerTests(unittest.TestCase):
                     )
                 self.assertEqual(rc_main, 0)
                 main_txt = out_main.getvalue()
-                self.assertIn(f'worklens-sync "{wt_a.resolve()}"', main_txt)
+                self.assertIn(wl_install._format_sync_cmd(wt_a.resolve()), main_txt)
                 self.assertIn(wl_install._format_sync_cmd(wt_b.resolve()), main_txt)
                 self.assertNotIn("wt-stale", main_txt)
+                if os.name == "nt":
+                    self.assertEqual(
+                        wl_install._format_sync_cmd(Path(r"C:\src\cost$cache's")),
+                        "worklens-sync 'C:\\src\\cost$cache''s'",
+                    )
 
                 # 2. doctor warns about unsynced siblings but exits 0.
                 out_doc = io.StringIO()
@@ -956,7 +961,7 @@ class WorklensInstallerTests(unittest.TestCase):
                 self.assertEqual(rc_doc, 0)
                 doc_txt = out_doc.getvalue()
                 self.assertIn("warning", doc_txt.lower())
-                self.assertIn(f'worklens-sync "{wt_a.resolve()}"', doc_txt)
+                self.assertIn(wl_install._format_sync_cmd(wt_a.resolve()), doc_txt)
                 self.assertIn(wl_install._format_sync_cmd(wt_b.resolve()), doc_txt)
                 self.assertNotIn("wt-stale", doc_txt)
 
@@ -990,7 +995,7 @@ class WorklensInstallerTests(unittest.TestCase):
                 out_doc_agents = io.StringIO()
                 with redirect_stdout(out_doc_agents):
                     self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "doctor", str(wt_main)]), 0)
-                self.assertIn(f'worklens-sync "{wt_a.resolve()}"', out_doc_agents.getvalue())
+                self.assertIn(wl_install._format_sync_cmd(wt_a.resolve()), out_doc_agents.getvalue())
                 self.assertIn("AGENTS.md", out_doc_agents.getvalue())
                 with redirect_stdout(io.StringIO()):
                     self.assertEqual(
@@ -1008,6 +1013,9 @@ class WorklensInstallerTests(unittest.TestCase):
                 ex_after_comm = exclude_path.read_text(encoding="utf-8")
                 self.assertIn("/.agents/skills/work-build/", ex_after_comm)
                 self.assertIn("/AGENTS.md", ex_after_comm)
+                self.assertIn("git add -f -- ", out_comm.getvalue())
+                self.assertIn(".agents/skills/work-build", out_comm.getvalue())
+                self.assertIn("AGENTS.md", out_comm.getvalue())
 
                 # 6. Switching wt_a to committed narrows /AGENTS.md out while retaining skills for wt_b (local-rules=none),
                 #    and switching the last local sibling (wt_b) to committed removes the exclude block completely.

@@ -257,7 +257,11 @@ def _same_path(a: Path, b: Path) -> bool:
 def _format_sync_cmd(path: Path) -> str:
     rendered = str(path)
     if os.name == "nt":
-        if any(ch.isspace() or ch in "&|<>()^%;=,$'`\"" for ch in rendered):
+        if "$" in rendered or "`" in rendered:
+            # PowerShell single-quoted literal avoids $var / backtick expansion inside double quotes.
+            escaped = rendered.replace("'", "''")
+            return f"worklens-sync '{escaped}'"
+        if any(ch.isspace() or ch in "&|<>()^%;=,'\"" for ch in rendered):
             return f'worklens-sync "{rendered}"'
         return f"worklens-sync {rendered}"
     return f"worklens-sync {shlex.quote(rendered)}"
@@ -1564,6 +1568,7 @@ def cmd_install(template_root: Path, target: Path, args: argparse.Namespace) -> 
     # 4. Update .git/info/exclude (local mode excludes only worklens-managed paths; never touches .claude;
     #    preserves union of entries still needed by live sibling local-mode worktrees)
     retained_exclude_siblings: list[Path] = []
+    hidden_committed_paths: list[str] = []
     if is_git_repo(target):
         has_existing_exclude = has_worklens_exclude_block(target)
         if mode == "local":
@@ -1587,6 +1592,14 @@ def cmd_install(template_root: Path, target: Path, args: argparse.Namespace) -> 
             update_git_exclude(target, sib_exclude)
             if sib_exclude:
                 retained_exclude_siblings = sib_needing
+                sib_set = set(sib_exclude)
+                for skill in skills:
+                    entry = f".agents/skills/{skill}/"
+                    rel = f".agents/skills/{skill}"
+                    if entry in sib_set and not has_any_tracked_files(target, [rel]):
+                        hidden_committed_paths.append(rel)
+                if "AGENTS.md" in sib_set and agents_path.is_file() and not agents_tracked:
+                    hidden_committed_paths.append("AGENTS.md")
         else:
             update_git_exclude(target, [])
 
@@ -1610,6 +1623,12 @@ def cmd_install(template_root: Path, target: Path, args: argparse.Namespace) -> 
             "Note: Retained shared .git/info/exclude entries for sibling local-mode worktree(s): "
             + ", ".join(str(p) for p in retained_exclude_siblings)
         )
+        if hidden_committed_paths:
+            print(
+                "Note: Because those shared exclude entries also hide this worktree's untracked managed files, "
+                "force-stage only these paths to commit them: git add -f -- "
+                + " ".join(hidden_committed_paths)
+            )
     if is_git_repo(target):
         unsynced_siblings = find_unsynced_sibling_worktrees(
             target,

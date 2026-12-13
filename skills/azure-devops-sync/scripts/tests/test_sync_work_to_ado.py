@@ -257,6 +257,12 @@ class SyncWorkToAdoTests(unittest.TestCase):
             folder = store / "2026-12-13-feat-billing"
             folder.mkdir(parents=True)
             (folder / "00-overview.md").write_text("# Billing\nShared billing context.\n", encoding="utf-8")
+            backlog = store / "_backlog"
+            backlog.mkdir(parents=True)
+            (backlog / "future-export.md").write_text(
+                "---\ntype: feature\nstatus: open\ncreated: 2026-12-13\n---\n\n# Future Export\n",
+                encoding="utf-8",
+            )
             _write_work_file(folder, "01-invoice-api.md", item_id="01", item_type="feature", title="Invoice API")
             _write_work_file(folder, "02-fix-tax.md", item_id="02", item_type="bug", status="done", title="Fix tax rounding")
             _write_work_file(

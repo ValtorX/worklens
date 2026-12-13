@@ -1,11 +1,15 @@
 ---
 name: work-plan
-description: Clarify requirements and write a concise work record under docs/work/ before coding. Use when the user wants upfront scoping, adversarial edge-case questioning, or to split a feature into numbered slices before running work-build. Never edits production code.
+description: Clarify requirements and write a concise work record under docs/work/ before coding, or save, list, drop, and start items in docs/work/_backlog/. Use when the user wants upfront scoping, adversarial edge-case questioning, backlog management, or to split a feature into numbered slices before running work-build. Never edits production code.
 ---
 
 # Work Plan
 
-Clarify a request into one or more crisp, falsifiable work files under `docs/work/YYYY-MM-DD-<branch-slug>/` before any production code is written.
+Clarify a request into one or more crisp, falsifiable work files under `docs/work/YYYY-MM-DD-<branch-slug>/` before any production code is written, or manage unstarted/waiting items in `docs/work/_backlog/`.
+
+## Backlog Mode
+
+When asked to **save an item for later**, **list the backlog**, **drop a backlog item**, or **start planning from a backlog item**, read [references/backlog.md](references/backlog.md) and follow it. Saving a backlog item requires no new branch and no full round of questions.
 
 ## Rules
 

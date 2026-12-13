@@ -1,6 +1,6 @@
 ---
 name: work-build
-description: Build, verify, review, patch, and commit a work item in one shot. Use when given a change request, a work item number (e.g. 2 or 02), a branch/folder name, or a docs/work/ file path. Halts only for genuine ambiguity or contract-changing review decisions.
+description: Build, verify, review, patch, and commit a work item in one shot. Use when given a change request, a work item number (e.g. 2 or 02), a branch/folder name, a docs/work/ file path, or a docs/work/_backlog/ item. Halts only for genuine ambiguity or contract-changing review decisions.
 ---
 
 # Work Build
@@ -10,7 +10,8 @@ Deliver a work item end-to-end in one shot: prepare, implement, verify, run `wor
 ## Step 1: Prepare, Branch & Resume
 
 1. Read `AGENTS.md` (when present). If the repo contains `*.sln` or `*.csproj`, read `{skill-root}/references/dotnet.md`.
-2. Resolve the target (raw prompt, item number/range, branch/folder name, or explicit `.md` path):
+2. Resolve the target (raw prompt, `docs/work/_backlog/<slug>.md` item, item number/range, branch/folder name, or explicit `.md` path):
+   - **Backlog item (`docs/work/_backlog/<slug>.md`):** Read [../work-plan/references/backlog.md](../work-plan/references/backlog.md), check local and remote branches for a `<slug>` collision (HALT and name the branch if already taken), create the feature branch off the protected branch (or use current feature branch if explicitly asked), move (never copy) the file to `docs/work/YYYY-MM-DD-<branch-slug>/NN-<slug>.md` with `id` and `status: planned`, and continue. Do not list remaining `_backlog/` items unless asked.
    - **Detached HEAD** with no explicit `docs/work/<folder>` path: HALT and ask the user to check out a branch or provide the path.
    - **Protected branch (`main`, `master`, `develop`)** with a new prompt: require a clean working tree (HALT if dirty), derive a short branch (`feat/<slug>` or `fix/<slug>`; append `-2` only if the local/remote branch or today's exact folder exists), run `git checkout -b <branch>`, and create `docs/work/YYYY-MM-DD-<branch-slug>/01-<slug>.md` (flattening `/` and Windows-unsafe chars to `-`, 48-char cap on `<branch-slug>` and `<slug>`).
    - **Existing feature branch:** Match the newest `docs/work/YYYY-MM-DD-<branch-slug>/` folder (ask if unclear; create today's folder for a raw prompt if none exists). Load `00-overview.md` if present.

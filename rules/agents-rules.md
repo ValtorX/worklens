@@ -1,7 +1,7 @@
 ## Shared Worklens & Engineering Standards
 
 - **Worklens updates:** Re-run `worklens-sync` to update shared skills and rules; never hand-edit inside `<!-- worklens:start ... -->` / `<!-- worklens:end -->`.
-- **Work records:** Track non-trivial requests in `docs/work/YYYY-MM-DD-<branch-slug>/01-<slug>.md` (normalized `/` to `-`, optional `00-overview.md`). External trackers (Azure DevOps / GitHub Issues) hold the backlog.
+- **Work records:** Track active/completed work in `docs/work/YYYY-MM-DD-<branch-slug>/01-<slug>.md` (normalized `/` to `-`, optional `00-overview.md`) and unstarted or waiting items in `docs/work/_backlog/<slug>.md`. External trackers (Azure DevOps / GitHub Issues) are optional.
 - **Verification & review:** Run real verification checks before claiming done. Fix every verified bug encountered during work (including pre-existing ones), never deferring it to an issue or backlog; stop and ask only when the fix requires a contract, API, schema, auth, or policy-restricted decision.
 - **Git safety & hygiene:**
   - Never run destructive git commands (`git clean`, `git reset --hard`, `git checkout .`) or force-push; use `git stash` instead.

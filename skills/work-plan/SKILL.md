@@ -1,11 +1,15 @@
 ---
 name: work-plan
-description: Clarify requirements and write a concise work record under docs/work/ before coding. Use when the user wants upfront scoping, adversarial edge-case questioning, or to split a feature into numbered slices before running work-build. Never edits production code.
+description: Clarify requirements and write a concise work record under docs/work/ before coding, or save, list, drop, and start items in docs/work/_backlog/. Use when the user wants upfront scoping, adversarial edge-case questioning, backlog management, or to split a feature into numbered slices before running work-build. Never edits production code.
 ---
 
 # Work Plan
 
-Clarify a request into one or more crisp, falsifiable work files under `docs/work/YYYY-MM-DD-<branch-slug>/` before any production code is written.
+Clarify a request into one or more crisp, falsifiable work files under `docs/work/YYYY-MM-DD-<branch-slug>/` before any production code is written, or manage unstarted/waiting items in `docs/work/_backlog/`.
+
+## Backlog Mode
+
+When asked to **save an item for later**, **list the backlog**, **drop a backlog item**, or **start planning from a backlog item**, read [references/backlog.md](references/backlog.md) and follow it. Saving a backlog item requires no new branch and no full round of questions.
 
 ## Rules
 
@@ -55,4 +59,4 @@ For multi-item features, also write `00-overview.md` with the overall Request ("
 
 ## Commit the Plan
 
-If `docs/work/` is not git-ignored (`git check-ignore -q docs/work`), stage **only** `docs/work/YYYY-MM-DD-<branch-slug>/` by explicit path (never sweeping in unrelated edits) and create one attribution-free local commit: `docs: plan <branch-slug>`. When `docs/work/` is git-ignored (`local` mode), leave it unstaged and never `git add -f`. Report the branch, created file(s), commit hash (if committed), and that `work-build` is ready to run.
+If `docs/work/` is not git-ignored (`git check-ignore -q docs/work`), stage **only** `docs/work/YYYY-MM-DD-<branch-slug>/` (plus the moved-from `docs/work/_backlog/<slug>.md` deletion when starting a tracked backlog item) by explicit path — never sweeping in unrelated edits — and create one attribution-free local commit: `docs: plan <branch-slug>`. When `docs/work/` is git-ignored (`local` mode), leave it unstaged and never `git add -f`. Report the branch, created file(s), commit hash (if committed), and that `work-build` is ready to run.

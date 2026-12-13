@@ -269,6 +269,36 @@ def get_registered_project(registry_path: Path, target: Path) -> dict[str, Any] 
     return None
 
 
+def record_migration_checkpoint(
+    registry_path: Path,
+    target: Path,
+    *,
+    backup_dir: str | None = None,
+    pending_helper: bool | None = None,
+) -> None:
+    """Persist BMad migration backup path / pending helper flag atomically before destructive steps."""
+    registry = load_json_file(registry_path)
+    projects = registry.get("projects")
+    if not isinstance(projects, dict):
+        projects = {}
+    key = str(target.resolve())
+    prev: dict[str, Any] = {}
+    for existing_key in [k for k in projects if k.lower() == key.lower()]:
+        if isinstance(projects[existing_key], dict):
+            prev = dict(projects[existing_key])
+        if existing_key != key:
+            projects.pop(existing_key, None)
+    if backup_dir is not None:
+        prev["last_bmad_backup"] = backup_dir
+    if pending_helper is True:
+        prev["pending_bmad_helper"] = True
+    elif pending_helper is False:
+        prev.pop("pending_bmad_helper", None)
+    projects[key] = prev
+    registry["projects"] = projects
+    write_json_file(registry_path, registry)
+
+
 def register_project(
     registry_path: Path,
     target: Path,
@@ -277,6 +307,7 @@ def register_project(
     *,
     local_rules: str | None = None,
     last_bmad_backup: str | None = None,
+    clear_pending_helper: bool = False,
 ) -> None:
     registry = load_json_file(registry_path)
     projects = registry.get("projects")
@@ -301,6 +332,8 @@ def register_project(
         entry.pop("local_rules", None)
     if last_bmad_backup is not None:
         entry["last_bmad_backup"] = last_bmad_backup
+    if clear_pending_helper:
+        entry.pop("pending_bmad_helper", None)
     projects[key] = entry
     registry["projects"] = projects
     write_json_file(registry_path, registry)
@@ -510,6 +543,24 @@ def check_version_downgrade(target: Path, new_version: str, *, force: bool = Fal
     return True, None
 
 
+def _find_unique_marker_pair(
+    text_lf: str,
+    start_re: re.Pattern[str],
+    end_re: re.Pattern[str],
+    label: str,
+) -> tuple[re.Match[str] | None, re.Match[str] | None]:
+    """Return (start, end) for a single valid marker pair, (None, None) if absent, or raise ValueError."""
+    starts = list(start_re.finditer(text_lf))
+    ends = list(end_re.finditer(text_lf))
+    if not starts and not ends:
+        return None, None
+    if len(starts) == 1 and len(ends) == 1 and starts[0].end() <= ends[0].start():
+        return starts[0], ends[0]
+    raise ValueError(
+        f"Malformed {label} marker block: found {len(starts)} start marker(s) and {len(ends)} end marker(s)."
+    )
+
+
 def upsert_agents_block(agents_path: Path, rules_content: str, version: str) -> None:
     """Insert or replace the standalone `<!-- worklens:start vX.Y.Z -->` ... `<!-- worklens:end -->` block."""
     if _is_link_or_junction(agents_path):
@@ -517,14 +568,11 @@ def upsert_agents_block(agents_path: Path, rules_content: str, version: str) -> 
     block = f"<!-- worklens:start v{version} -->\n{rules_content.strip()}\n{WORKLENS_END_MARKER}"
     if agents_path.is_file():
         text_lf, has_bom, eol = _read_text_preserve_format(agents_path)
-        start_match = WORKLENS_START_RE.search(text_lf)
-        end_match = WORKLENS_END_RE.search(text_lf, start_match.end()) if start_match else WORKLENS_END_RE.search(text_lf)
+        start_match, end_match = _find_unique_marker_pair(
+            text_lf, WORKLENS_START_RE, WORKLENS_END_RE, f"worklens ({agents_path})"
+        )
         if start_match and end_match:
             new_text = text_lf[: start_match.start()] + block + text_lf[end_match.end() :]
-        elif start_match or end_match:
-            raise ValueError(
-                f"Malformed worklens marker block in {agents_path}: found only one of start/end markers."
-            )
         else:
             new_text = (text_lf.rstrip("\n") + "\n\n" + block + "\n") if text_lf.strip() else (block + "\n")
         if not new_text.endswith("\n"):
@@ -535,13 +583,10 @@ def upsert_agents_block(agents_path: Path, rules_content: str, version: str) -> 
 
 
 def _strip_marker_block(
-    text_lf: str, start_re: re.Pattern[str], end_re: re.Pattern[str]
+    text_lf: str, start_re: re.Pattern[str], end_re: re.Pattern[str], label: str = "managed"
 ) -> tuple[str, bool]:
-    start_match = start_re.search(text_lf)
-    if not start_match:
-        return text_lf, False
-    end_match = end_re.search(text_lf, start_match.end())
-    if not end_match:
+    start_match, end_match = _find_unique_marker_pair(text_lf, start_re, end_re, label)
+    if not start_match or not end_match:
         return text_lf, False
     before = text_lf[: start_match.start()].rstrip("\n")
     after = text_lf[end_match.end() :].lstrip("\n")
@@ -563,7 +608,9 @@ def remove_agents_block(agents_path: Path) -> bool:
     if not agents_path.is_file():
         return False
     text_lf, has_bom, eol = _read_text_preserve_format(agents_path)
-    remaining, changed = _strip_marker_block(text_lf, WORKLENS_START_RE, WORKLENS_END_RE)
+    remaining, changed = _strip_marker_block(
+        text_lf, WORKLENS_START_RE, WORKLENS_END_RE, f"worklens ({agents_path})"
+    )
     if not changed:
         return False
     if not remaining.strip():
@@ -580,14 +627,28 @@ def remove_agents_block(agents_path: Path) -> bool:
 # --------------------------------------------------------------------------------------
 
 
-def _remove_exclude_block(text_lf: str, start_prefix: str, end_marker: str) -> tuple[str, bool]:
+def _exclude_markers_for_target(target: Path) -> tuple[str, str]:
+    """Return project-scoped start/end exclude markers so monorepo siblings do not clobber each other."""
+    prefix = resolve_git_rel_prefix(target)
+    if not prefix:
+        return EXCLUDE_START_MARKER, EXCLUDE_END_MARKER
+    return (
+        f"# >>> worklens [{prefix}] (managed; do not edit manually)",
+        f"# <<< worklens [{prefix}]",
+    )
+
+
+def _remove_exclude_block(
+    text_lf: str, start_match_str: str, end_marker: str, *, exact_start: bool = False
+) -> tuple[str, bool]:
     lines = text_lf.splitlines()
     out: list[str] = []
     in_block = False
     removed = False
     for line in lines:
         stripped = line.strip()
-        if not in_block and stripped.startswith(start_prefix):
+        is_start = (stripped == start_match_str) if exact_start else stripped.startswith(start_match_str)
+        if not in_block and is_start:
             in_block = True
             removed = True
             continue
@@ -598,7 +659,7 @@ def _remove_exclude_block(text_lf: str, start_prefix: str, end_marker: str) -> t
         out.append(line)
     if in_block:
         raise ValueError(
-            f"Malformed .git/info/exclude block: found '{start_prefix}' without closing '{end_marker}'."
+            f"Malformed .git/info/exclude block: found '{start_match_str}' without closing '{end_marker}'."
         )
     if not removed:
         return text_lf, False
@@ -610,12 +671,13 @@ def has_worklens_exclude_block(target: Path) -> bool:
     exclude_path = resolve_git_exclude_path(target)
     if exclude_path is None or not exclude_path.is_file():
         return False
-    text = exclude_path.read_text(encoding="utf-8-sig")
-    return EXCLUDE_START_MARKER in text and EXCLUDE_END_MARKER in text
+    start_marker, end_marker = _exclude_markers_for_target(target)
+    lines = [line.strip() for line in exclude_path.read_text(encoding="utf-8-sig").splitlines()]
+    return start_marker in lines and end_marker in lines
 
 
 def update_git_exclude(target: Path, entries: list[str]) -> bool:
-    """Write or remove `# >>> worklens` block in `.git/info/exclude`. Never touches `.claude`."""
+    """Write or remove this project's worklens block in `.git/info/exclude`. Never touches `.claude`."""
     exclude_path = resolve_git_exclude_path(target)
     if exclude_path is None:
         return False
@@ -626,7 +688,8 @@ def update_git_exclude(target: Path, entries: list[str]) -> bool:
             return False
         text_lf, has_bom, eol = "", False, "\n"
 
-    base, _ = _remove_exclude_block(text_lf, EXCLUDE_START_MARKER, EXCLUDE_END_MARKER)
+    start_marker, end_marker = _exclude_markers_for_target(target)
+    base, _ = _remove_exclude_block(text_lf, start_marker, end_marker, exact_start=True)
     if not entries:
         if base == text_lf:
             return False
@@ -635,7 +698,7 @@ def update_git_exclude(target: Path, entries: list[str]) -> bool:
 
     prefix = resolve_git_rel_prefix(target)
     scoped_entries = [f"/{prefix}/{e.lstrip('/')}" if prefix else f"/{e.lstrip('/')}" for e in entries]
-    block = "\n".join([EXCLUDE_START_MARKER, *scoped_entries, EXCLUDE_END_MARKER]) + "\n"
+    block = "\n".join([start_marker, *scoped_entries, end_marker]) + "\n"
     new_text = (base.rstrip("\n") + "\n\n" + block) if base.strip() else block
     if new_text == text_lf:
         return False
@@ -648,6 +711,19 @@ def update_git_exclude(target: Path, entries: list[str]) -> bool:
 # --------------------------------------------------------------------------------------
 
 
+def _read_bmad_managed_skills(target: Path) -> set[str] | None:
+    """Return authoritative managed skill names from `_bmad/.bmad-template-state.json` if present."""
+    state_path = target / "_bmad" / ".bmad-template-state.json"
+    if not state_path.is_file() or _is_link_or_junction(state_path):
+        return None
+    data = load_json_file(state_path)
+    for key in ("managed_skills", "skills"):
+        raw = data.get(key)
+        if isinstance(raw, list) and all(isinstance(x, str) for x in raw):
+            return {x.strip().lower() for x in raw if x.strip()}
+    return None
+
+
 def detect_bmad_presence(target: Path) -> dict[str, Any]:
     """Scan target repository for BMad runtime artifacts without modifying anything."""
     bmad_dir = target / "_bmad"
@@ -655,13 +731,18 @@ def detect_bmad_presence(target: Path) -> dict[str, Any]:
     bmad_output_dir = target / "_bmad-output"
     bmad_output_nested_git = (bmad_output_dir / ".git").exists()
 
+    state_managed = _read_bmad_managed_skills(target)
     skills_dir = target / ".agents" / "skills"
     bmad_skills: list[str] = []
     if skills_dir.is_dir() and not _is_link_or_junction(target / ".agents") and not _is_link_or_junction(skills_dir):
         for entry in sorted(skills_dir.iterdir()):
-            if (entry.is_dir() or _is_link_or_junction(entry)) and (
-                entry.name.lower().startswith("bmad") or entry.name.lower().startswith("bmod-")
-            ):
+            if not (entry.is_dir() or _is_link_or_junction(entry)):
+                continue
+            low = entry.name.lower()
+            if state_managed is not None:
+                if low in state_managed:
+                    bmad_skills.append(entry.name)
+            elif low.startswith("bmad") or low.startswith("bmod-"):
                 bmad_skills.append(entry.name)
 
     agents_path = target / "AGENTS.md"
@@ -696,6 +777,7 @@ def detect_bmad_presence(target: Path) -> dict[str, Any]:
         "has_bmad_output": bmad_output_dir.is_dir(),
         "bmad_output_nested_git": bmad_output_nested_git,
         "bmad_skills": bmad_skills,
+        "bmad_skills_from_state": state_managed is not None,
         "has_bmad_agents": has_bmad_agents,
         "has_bmad_context": has_bmad_context,
         "has_bmad_exclude": has_bmad_exclude,
@@ -703,38 +785,58 @@ def detect_bmad_presence(target: Path) -> dict[str, Any]:
     }
 
 
-def backup_and_verify_bmad_custom(target: Path) -> Path | None:
-    """Mandatorily copy all of `_bmad/custom/` to an external backup dir and verify every file's SHA-256."""
-    src_custom = _assert_confined_path(target, "_bmad", "custom")
-    if not src_custom.is_dir():
-        return None
-    _assert_no_escaping_links(src_custom)
-
-    source_files = sorted(p for p in src_custom.rglob("*") if p.is_file())
+def _allocate_external_backup_dir(target: Path) -> Path:
+    """Create a unique external backup directory strictly outside `target`."""
     root = default_backups_root()
+    target_resolved = target.resolve()
+    root_resolved = root.resolve()
+    try:
+        root_resolved.relative_to(target_resolved)
+    except ValueError:
+        pass
+    else:
+        raise ValueError(
+            f"Refusing to place BMad backup inside target repository ({root_resolved} is inside {target_resolved}). "
+            "Point WORKLENS_CACHE_ROOT outside the repository."
+        )
     root.mkdir(parents=True, exist_ok=True)
-    safe_name = re.sub(r"[^0-9A-Za-z._-]+", "-", target.resolve().name).strip("-") or "repo"
+    safe_name = re.sub(r"[^0-9A-Za-z._-]+", "-", target_resolved.name).strip("-") or "repo"
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
     backup_dir = root / f"{safe_name}-{stamp}"
     counter = 1
     while backup_dir.exists():
         backup_dir = root / f"{safe_name}-{stamp}-{counter}"
         counter += 1
+    return backup_dir
 
-    dst_custom = backup_dir / "custom"
-    shutil.copytree(src_custom, dst_custom)
 
-    # Verify every file copied cleanly with matching size & SHA-256 before caller may delete _bmad/.
-    for src_file in source_files:
-        rel = src_file.relative_to(src_custom)
-        dst_file = dst_custom / rel
-        if not dst_file.is_file():
-            raise RuntimeError(f"Backup verification failed: missing {dst_file}")
-        if src_file.stat().st_size != dst_file.stat().st_size:
+def _copy_and_verify_tree(src_dir: Path, dst_dir: Path) -> int:
+    """Copy `src_dir` to `dst_dir` and verify 100% file-set, size, and SHA-256 parity. Returns file count."""
+    _assert_no_escaping_links(src_dir)
+    shutil.copytree(src_dir, dst_dir)
+    src_files = sorted(p for p in src_dir.rglob("*") if p.is_file())
+    dst_files = sorted(p for p in dst_dir.rglob("*") if p.is_file())
+    src_rels = [p.relative_to(src_dir) for p in src_files]
+    dst_rels = [p.relative_to(dst_dir) for p in dst_files]
+    if src_rels != dst_rels:
+        raise RuntimeError(f"Backup verification failed: file set mismatch for {src_dir}")
+    for rel in src_rels:
+        s_file = src_dir / rel
+        d_file = dst_dir / rel
+        if s_file.stat().st_size != d_file.stat().st_size:
             raise RuntimeError(f"Backup verification failed: size mismatch for {rel}")
-        if _file_sha256(src_file) != _file_sha256(dst_file):
+        if _file_sha256(s_file) != _file_sha256(d_file):
             raise RuntimeError(f"Backup verification failed: SHA-256 mismatch for {rel}")
+    return len(src_files)
 
+
+def backup_and_verify_bmad_custom(target: Path, *, src_custom: Path | None = None) -> Path | None:
+    """Mandatorily copy all of `_bmad/custom/` to an external backup dir and verify every file's SHA-256."""
+    source = src_custom if src_custom is not None else _assert_confined_path(target, "_bmad", "custom")
+    if not source.is_dir():
+        return None
+    backup_dir = _allocate_external_backup_dir(target)
+    _copy_and_verify_tree(source, backup_dir / "custom")
     return backup_dir
 
 
@@ -743,29 +845,77 @@ def migrate_from_bmad(
     template_root: Path,
     migration_skill: str,
     bmad_info: dict[str, Any],
+    registry_path: Path,
 ) -> str | None:
     """Execute safe BMad -> worklens runtime migration without touching `_bmad-output/` or unmanaged skills.
 
-    Returns the external backup directory path string (or None if `_bmad/custom/` was absent).
+    Atomically quarantines `_bmad/` before backing up and verifying `_bmad/custom/`, persists the
+    backup/helper checkpoint before deleting the quarantine, and backs up prefix-matched skills
+    when `_bmad/.bmad-template-state.json` is absent.
     """
     backup_dir: Path | None = None
     has_custom_files = False
+    bmad_dir = _assert_confined_path(target, "_bmad")
+    quarantine_dir: Path | None = None
 
-    # 1. Mandatory verified external backup BEFORE deleting _bmad/
-    if bmad_info["has_bmad_custom"]:
-        src_custom = target / "_bmad" / "custom"
-        has_custom_files = any(p.is_file() for p in src_custom.rglob("*"))
-        backup_dir = backup_and_verify_bmad_custom(target)
-        print(f"  [migrate] Backed up and verified _bmad/custom/ -> {backup_dir}")
+    # 1. Atomically quarantine _bmad/ (closing TOCTOU writes during backup), back up & verify _bmad/custom/
+    if bmad_dir.is_dir():
+        quarantine_dir = target / f"._bmad.migrating-{os.getpid()}"
+        _remove_path_safe(quarantine_dir)
+        bmad_dir.rename(quarantine_dir)
+        try:
+            q_custom = quarantine_dir / "custom"
+            if q_custom.is_dir():
+                if _is_link_or_junction(q_custom):
+                    raise ValueError(f"Refusing to traverse symlink or junction at {bmad_dir / 'custom'}")
+                has_custom_files = any(p.is_file() for p in q_custom.rglob("*"))
+                backup_dir = backup_and_verify_bmad_custom(target, src_custom=q_custom)
+                print(f"  [migrate] Backed up and verified _bmad/custom/ -> {backup_dir}")
+        except BaseException:
+            if quarantine_dir.exists() and not bmad_dir.exists():
+                quarantine_dir.rename(bmad_dir)
+            raise
 
-    # 2. Delete _bmad/ only after verified backup succeeded
-    bmad_dir = target / "_bmad"
-    if bmad_dir.exists() or _is_link_or_junction(bmad_dir):
-        _remove_path_safe(bmad_dir)
+    # 2. If BMad skills were matched by prefix (no state file), back up non-symlink skill dirs before removal
+    skills_dir = _assert_confined_path(target, ".agents", "skills")
+    if bmad_info["bmad_skills"] and not bmad_info.get("bmad_skills_from_state", False):
+        skills_to_backup = [
+            name
+            for name in bmad_info["bmad_skills"]
+            if (skills_dir / name).is_dir() and not _is_link_or_junction(skills_dir / name)
+        ]
+        if skills_to_backup:
+            try:
+                if backup_dir is None:
+                    backup_dir = _allocate_external_backup_dir(target)
+                for name in skills_to_backup:
+                    skill_path = _assert_child_within(target, skills_dir, name)
+                    _copy_and_verify_tree(skill_path, backup_dir / "removed-skills" / name)
+                print(
+                    f"  [migrate] Backed up {len(skills_to_backup)} prefix-matched BMad skill(s) -> "
+                    f"{backup_dir / 'removed-skills'}"
+                )
+            except BaseException:
+                if quarantine_dir is not None and quarantine_dir.exists() and not bmad_dir.exists():
+                    quarantine_dir.rename(bmad_dir)
+                raise
+
+    # Persist verified backup & pending helper state BEFORE deleting the quarantined _bmad/
+    needs_helper = bool(bmad_info["has_bmad_output"] or has_custom_files)
+    if backup_dir is not None or needs_helper:
+        record_migration_checkpoint(
+            registry_path,
+            target,
+            backup_dir=str(backup_dir) if backup_dir is not None else None,
+            pending_helper=needs_helper,
+        )
+
+    # 3. Delete quarantined _bmad/ only after verified backup and checkpoint persisted
+    if quarantine_dir is not None and quarantine_dir.exists():
+        _remove_path_safe(quarantine_dir)
         print("  [migrate] Removed _bmad/")
 
-    # 3. Remove ONLY BMad-managed skills (bmad*, bmod-*); preserve unmanaged project skills
-    skills_dir = _assert_confined_path(target, ".agents", "skills")
+    # 4. Remove BMad-managed skills; preserve unmanaged project skills
     removed_skills: list[str] = []
     for name in bmad_info["bmad_skills"]:
         skill_path = _assert_child_within(target, skills_dir, name)
@@ -775,11 +925,13 @@ def migrate_from_bmad(
     if removed_skills:
         print(f"  [migrate] Removed {len(removed_skills)} BMad skill(s) (preserved unmanaged skills)")
 
-    # 4. In AGENTS.md: strip bmad-template managed block and unwrap <!-- bmad:context --> markers
+    # 5. In AGENTS.md: strip bmad-template managed block and unwrap <!-- bmad:context --> markers
     agents_path = _assert_confined_path(target, "AGENTS.md")
     if agents_path.is_file():
         text_lf, has_bom, eol = _read_text_preserve_format(agents_path)
-        text_lf, stripped_bmad = _strip_marker_block(text_lf, BMAD_AGENTS_START_RE, BMAD_AGENTS_END_RE)
+        text_lf, stripped_bmad = _strip_marker_block(
+            text_lf, BMAD_AGENTS_START_RE, BMAD_AGENTS_END_RE, f"bmad-template ({agents_path})"
+        )
         if stripped_bmad:
             print("  [migrate] Removed legacy <!-- bmad-template:start/end --> block from AGENTS.md")
         unwrapped = BMAD_CONTEXT_START_RE.sub("", text_lf)
@@ -796,7 +948,7 @@ def migrate_from_bmad(
             else:
                 agents_path.unlink()
 
-    # 5. Clean `# >>> bmad-template` in `.git/info/exclude`
+    # 6. Clean `# >>> bmad-template` in `.git/info/exclude`
     exclude_path = resolve_git_exclude_path(target)
     if exclude_path and exclude_path.is_file():
         ex_lf, ex_bom, ex_eol = _read_text_preserve_format(exclude_path)
@@ -810,7 +962,7 @@ def migrate_from_bmad(
                     "block un-ignores it; configure your own local ignore if needed."
                 )
 
-    # 6. Delete legacy .github/instructions/bmad-template.instructions.md if present
+    # 7. Delete legacy .github/instructions/bmad-template.instructions.md if present
     legacy_inst = _assert_confined_path(target, *BMAD_LEGACY_INSTRUCTIONS.parts)
     if legacy_inst.is_file():
         legacy_inst.unlink()
@@ -818,25 +970,33 @@ def migrate_from_bmad(
         if legacy_inst.parent.is_dir() and not any(legacy_inst.parent.iterdir()):
             legacy_inst.parent.rmdir()
 
-    # 7. Never touch _bmad-output/; conditionally install migration helper only when content exists
+    # 8. Never touch _bmad-output/; conditionally install migration helper only when content exists
     if bmad_info["has_bmad_output"]:
         nested_note = " (nested git repo detected at _bmad-output/.git)" if bmad_info["bmad_output_nested_git"] else ""
         print(f"  [migrate] Left _bmad-output/ untouched{nested_note}")
 
-    needs_helper = bool(bmad_info["has_bmad_output"] or has_custom_files)
     if needs_helper:
-        helper_src = template_root / "migration" / migration_skill
-        if helper_src.is_dir():
-            sync_directory(helper_src, _assert_child_within(target, skills_dir, migration_skill))
-            print(f"  [migrate] Installed conditional helper .agents/skills/{migration_skill}/")
-            if backup_dir is not None:
-                print(f"  [migrate] Backup path for {migration_skill}: {backup_dir}")
-            print(
-                f"  [migrate] Next step: invoke `{migration_skill}` in your AI coding agent to distill "
-                "project rules, backfill ADO IDs, and self-clean the helper when finished."
-            )
+        _install_migration_helper(target, template_root, migration_skill, backup_dir=str(backup_dir) if backup_dir else None)
+        record_migration_checkpoint(registry_path, target, pending_helper=False)
 
     return str(backup_dir) if backup_dir is not None else None
+
+
+def _install_migration_helper(
+    target: Path, template_root: Path, migration_skill: str, *, backup_dir: str | None = None
+) -> None:
+    helper_src = template_root / "migration" / migration_skill
+    if not helper_src.is_dir():
+        return
+    skills_dir = _assert_confined_path(target, ".agents", "skills")
+    sync_directory(helper_src, _assert_child_within(target, skills_dir, migration_skill))
+    print(f"  [migrate] Installed conditional helper .agents/skills/{migration_skill}/")
+    if backup_dir is not None:
+        print(f"  [migrate] Backup path for {migration_skill}: {backup_dir}")
+    print(
+        f"  [migrate] Next step: invoke `{migration_skill}` in your AI coding agent to distill "
+        "project rules, backfill ADO IDs, and self-clean the helper when finished."
+    )
 
 
 # --------------------------------------------------------------------------------------
@@ -983,7 +1143,20 @@ def cmd_install(template_root: Path, target: Path, args: argparse.Namespace) -> 
 
         if should_migrate:
             print(f"Migrating BMad runtime in {target}...")
-            backup_dir = migrate_from_bmad(target, template_root, migration_skill, bmad_info)
+            backup_dir = migrate_from_bmad(target, template_root, migration_skill, bmad_info, registry_path)
+
+    # Resume pending migration helper installation if an earlier migration failed after deleting _bmad/
+    prior_reg = get_registered_project(registry_path, target)
+    resumed_helper = False
+    if prior_reg and prior_reg.get("pending_bmad_helper") and not args.no_migrate_bmad:
+        prior_backup = prior_reg.get("last_bmad_backup")
+        _install_migration_helper(
+            target,
+            template_root,
+            migration_skill,
+            backup_dir=str(prior_backup) if prior_backup else None,
+        )
+        resumed_helper = True
 
     if not args.no_shim:
         install_shim(template_root)
@@ -1035,6 +1208,7 @@ def cmd_install(template_root: Path, target: Path, args: argparse.Namespace) -> 
         version,
         local_rules=local_rules,
         last_bmad_backup=backup_dir,
+        clear_pending_helper=resumed_helper,
     )
 
     extra = f", removed retired: {', '.join(removed_retired)}" if removed_retired else ""

@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -24,6 +25,8 @@ if str(INSTALLER_DIR) not in sys.path:
 
 import install as wl_install  # noqa: E402
 import maintain as wl_maintain  # noqa: E402
+
+CURRENT_VERSION = wl_install.manifest_version(wl_install.load_manifest(WORKLENS_ROOT))
 
 
 def _git_init(repo: Path, branch: str = "main") -> None:
@@ -84,7 +87,7 @@ class WorklensInstallerTests(unittest.TestCase):
             self.assertIn("\r\n", text_agents)
             self.assertNotIn("\n", text_agents.replace("\r\n", ""))
             self.assertIn("Keep this rule.", text_agents)
-            self.assertIn("<!-- worklens:start v0.1.0 -->", text_agents)
+            self.assertIn(f"<!-- worklens:start v{CURRENT_VERSION} -->", text_agents)
             self.assertIn("<!-- worklens:end -->", text_agents)
 
             # Machine-local registry updated outside repo.
@@ -134,7 +137,7 @@ class WorklensInstallerTests(unittest.TestCase):
             self.assertEqual(rc2, 0)
             exclude2 = (proj2 / ".git" / "info" / "exclude").read_text(encoding="utf-8")
             self.assertNotIn("/AGENTS.md", exclude2)
-            self.assertIn("<!-- worklens:start v0.1.0 -->", (proj2 / "AGENTS.md").read_text(encoding="utf-8"))
+            self.assertIn(f"<!-- worklens:start v{CURRENT_VERSION} -->", (proj2 / "AGENTS.md").read_text(encoding="utf-8"))
 
             # Switching to --local-rules none removes the managed block while preserving tracked user prose.
             with mock.patch.dict(os.environ, self._env(tmp), clear=False):
@@ -178,19 +181,35 @@ class WorklensInstallerTests(unittest.TestCase):
             reg_sw = json.loads((tmp / ".worklens" / "registry.json").read_text(encoding="utf-8"))
             self.assertNotIn("local_rules", reg_sw["projects"][str(proj.resolve())])
 
-            # Monorepo subdirectory local install prefixes exclude paths with /<subdir>/.
+            # Monorepo sibling subdirectories maintain independent .git/info/exclude blocks.
             mono = tmp / "mono"
-            sub = mono / "packages" / "app"
-            sub.mkdir(parents=True)
+            sub_a = mono / "packages" / "a"
+            sub_b = mono / "packages" / "b"
+            sub_a.mkdir(parents=True)
+            sub_b.mkdir(parents=True)
             _git_init(mono)
             with mock.patch.dict(os.environ, self._env(tmp), clear=False):
                 with redirect_stdout(io.StringIO()):
-                    rc_sub = wl_install.main(
-                        ["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--non-interactive", "--no-shim", str(sub)]
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--non-interactive", "--no-shim", str(sub_a)]),
+                        0,
                     )
-            self.assertEqual(rc_sub, 0)
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--non-interactive", "--no-shim", str(sub_b)]),
+                        0,
+                    )
             mono_ex = (mono / ".git" / "info" / "exclude").read_text(encoding="utf-8")
-            self.assertIn("/packages/app/.agents/skills/work-build/", mono_ex)
+            self.assertIn("/packages/a/.agents/skills/work-build/", mono_ex)
+            self.assertIn("/packages/b/.agents/skills/work-build/", mono_ex)
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "uninstall", str(sub_a)]),
+                        0,
+                    )
+            mono_ex_after = (mono / ".git" / "info" / "exclude").read_text(encoding="utf-8")
+            self.assertNotIn("/packages/a/", mono_ex_after)
+            self.assertIn("/packages/b/.agents/skills/work-build/", mono_ex_after)
 
     def test_fresh_clone_mode_inference_and_retired_skills_and_downgrade_guard(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_str:
@@ -265,7 +284,7 @@ class WorklensInstallerTests(unittest.TestCase):
             self.assertEqual(wl_install.compare_versions("0.2.0-rc.1", "0.2.0"), -1)
             agents = proj / "AGENTS.md"
             agents.write_text(
-                agents.read_text(encoding="utf-8").replace("v0.1.0", "v0.2.0"),
+                agents.read_text(encoding="utf-8").replace(f"v{CURRENT_VERSION}", "v9.9.9"),
                 encoding="utf-8",
             )
             err = io.StringIO()
@@ -274,7 +293,7 @@ class WorklensInstallerTests(unittest.TestCase):
                     rc_down = wl_install.main(["--template-root", str(WORKLENS_ROOT), "--non-interactive", "--no-shim", str(proj)])
             self.assertEqual(rc_down, 2)
             self.assertIn("Refusing to downgrade", err.getvalue())
-            self.assertIn("v0.2.0", agents.read_text(encoding="utf-8"))
+            self.assertIn("v9.9.9", agents.read_text(encoding="utf-8"))
 
             with mock.patch.dict(os.environ, self._env(tmp), clear=False):
                 with redirect_stdout(io.StringIO()):
@@ -282,18 +301,36 @@ class WorklensInstallerTests(unittest.TestCase):
                         ["--template-root", str(WORKLENS_ROOT), "--force", "--non-interactive", "--no-shim", str(proj)]
                     )
             self.assertEqual(rc_force, 0)
-            self.assertIn("v0.1.0", agents.read_text(encoding="utf-8"))
+            self.assertIn(f"v{CURRENT_VERSION}", agents.read_text(encoding="utf-8"))
 
-            # Orphaned worklens:start marker without closing marker returns exit 2.
+            # Orphaned or duplicate worklens:start marker returns exit 2 without swallowing user prose.
             orphan = tmp / "orphan-agents"
             orphan.mkdir()
-            (orphan / "AGENTS.md").write_text("# Broken\n<!-- worklens:start v0.1.0 -->\nNo end marker\n", encoding="utf-8")
+            (orphan / "AGENTS.md").write_text(
+                f"# Broken\n<!-- worklens:start v{CURRENT_VERSION} -->\nNo end marker\n", encoding="utf-8"
+            )
             with mock.patch.dict(os.environ, self._env(tmp), clear=False):
                 with redirect_stderr(io.StringIO()):
                     self.assertEqual(
                         wl_install.main(["--template-root", str(WORKLENS_ROOT), "--non-interactive", "--no-shim", str(orphan)]),
                         2,
                     )
+
+            dup = tmp / "dup-agents"
+            dup.mkdir()
+            dup_content = (
+                f"<!-- worklens:start v{CURRENT_VERSION} -->\n"
+                "User prose that must NOT be swallowed.\n"
+                f"<!-- worklens:start v{CURRENT_VERSION} -->\nOld block\n<!-- worklens:end -->\n"
+            )
+            (dup / "AGENTS.md").write_text(dup_content, encoding="utf-8")
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stderr(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--non-interactive", "--no-shim", str(dup)]),
+                        2,
+                    )
+            self.assertEqual((dup / "AGENTS.md").read_text(encoding="utf-8"), dup_content)
 
     def test_bmad_auto_detection_verified_external_backup_and_migration(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_str:
@@ -365,6 +402,18 @@ class WorklensInstallerTests(unittest.TestCase):
             self.assertIn("SHA-256 mismatch", err_sha.getvalue())
             self.assertTrue((proj / "_bmad" / "custom" / "config.toml").is_file())
 
+            # Reject backup directory resolving inside the target repository (e.g. WORKLENS_CACHE_ROOT inside _bmad/).
+            inside_env = {**self._env(tmp), "WORKLENS_CACHE_ROOT": str(proj / "_bmad" / "cache")}
+            with mock.patch.dict(os.environ, inside_env, clear=False):
+                err_in = io.StringIO()
+                with redirect_stderr(err_in):
+                    rc_in = wl_install.main(
+                        ["--template-root", str(WORKLENS_ROOT), "--from-bmad", "--non-interactive", "--no-shim", str(proj)]
+                    )
+            self.assertEqual(rc_in, 2)
+            self.assertIn("inside target repository", err_in.getvalue())
+            self.assertTrue((proj / "_bmad" / "custom" / "config.toml").is_file())
+
             # Full migration WITH --from-bmad succeeds cleanly (also test local-mode exclude of work-migrate-bmad).
             out_mig = io.StringIO()
             with mock.patch.dict(os.environ, self._env(tmp), clear=False):
@@ -374,13 +423,15 @@ class WorklensInstallerTests(unittest.TestCase):
                     )
             self.assertEqual(rc_mig, 0)
 
-            # Verify external backup holds ALL of _bmad/custom/ with exact matching content.
+            # Verify external backup holds ALL of _bmad/custom/ AND prefix-matched removed-skills with exact matching content.
             reg = json.loads((tmp / ".worklens" / "registry.json").read_text(encoding="utf-8"))
             backup_path = Path(reg["projects"][str(proj.resolve())]["last_bmad_backup"])
             self.assertEqual((backup_path / "custom" / "config.toml").read_text(encoding="utf-8"), 'active_initiative = "init-1"\n')
             self.assertEqual((backup_path / "custom" / "me.user.toml").read_text(encoding="utf-8"), 'user = "personal"\n')
             self.assertEqual((backup_path / "custom" / "project" / "bmad-build.toml").read_text(encoding="utf-8"), 'rule = "keep-me"\n')
             self.assertEqual((backup_path / "custom" / "policies" / "dotnet.md").read_text(encoding="utf-8"), "# Dotnet Policy\n")
+            self.assertEqual((backup_path / "removed-skills" / "bmad-build" / "SKILL.md").read_text(encoding="utf-8"), "# BMad\n")
+            self.assertEqual((backup_path / "removed-skills" / "bmod-method" / "SKILL.md").read_text(encoding="utf-8"), "# BMod\n")
 
             # Verify BMad runtime removed, unmanaged skill preserved, _bmad-output/.git untouched.
             self.assertFalse((proj / "_bmad").exists())
@@ -397,7 +448,7 @@ class WorklensInstallerTests(unittest.TestCase):
             self.assertIn("Important architecture facts.", agents_text)
             self.assertNotIn("bmad:context", agents_text)
             self.assertNotIn("bmad-template:start", agents_text)
-            self.assertIn("<!-- worklens:start v0.1.0 -->", agents_text)
+            self.assertIn(f"<!-- worklens:start v{CURRENT_VERSION} -->", agents_text)
 
             # .git/info/exclude cleaned of bmad-template block, excludes work-migrate-bmad in local mode, and never re-adds .claude.
             ex_text = (proj / ".git" / "info" / "exclude").read_text(encoding="utf-8")
@@ -441,6 +492,60 @@ class WorklensInstallerTests(unittest.TestCase):
                     )
             self.assertEqual(rc_bare, 0)
             self.assertFalse((bare_bmad / ".agents" / "skills" / "work-migrate-bmad").exists())
+
+            # State-tracked BMad migration preserves project-owned bmad-* skills not listed in _bmad/.bmad-template-state.json.
+            stated = tmp / "stated-bmad"
+            stated.mkdir()
+            _git_init(stated)
+            (stated / "_bmad" / "custom").mkdir(parents=True)
+            (stated / "_bmad" / "custom" / "config.toml").write_text('active_initiative = "x"\n', encoding="utf-8")
+            (stated / "_bmad" / ".bmad-template-state.json").write_text(
+                json.dumps({"managed_skills": ["bmad-build"]}), encoding="utf-8"
+            )
+            (stated / ".agents" / "skills" / "bmad-build").mkdir(parents=True)
+            (stated / ".agents" / "skills" / "bmad-build" / "SKILL.md").write_text("# Managed\n", encoding="utf-8")
+            (stated / ".agents" / "skills" / "bmad-project-helper").mkdir(parents=True)
+            (stated / ".agents" / "skills" / "bmad-project-helper" / "SKILL.md").write_text("# Project Owned\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--from-bmad", "--non-interactive", "--no-shim", str(stated)]),
+                        0,
+                    )
+            self.assertFalse((stated / ".agents" / "skills" / "bmad-build").exists())
+            self.assertTrue((stated / ".agents" / "skills" / "bmad-project-helper" / "SKILL.md").is_file())
+
+            # Recoverable helper checkpoint: failure after _bmad/ removal leaves pending_bmad_helper + last_bmad_backup; retry resumes.
+            resumable = tmp / "resumable-bmad"
+            resumable.mkdir()
+            _git_init(resumable)
+            (resumable / "_bmad" / "custom").mkdir(parents=True)
+            (resumable / "_bmad" / "custom" / "config.toml").write_text('active_initiative = "r"\n', encoding="utf-8")
+            with mock.patch.dict(os.environ, self._env(tmp), clear=False):
+                with mock.patch.object(wl_install, "_install_migration_helper", side_effect=RuntimeError("simulated helper copy failure")):
+                    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                        rc_mid = wl_install.main(
+                            ["--template-root", str(WORKLENS_ROOT), "--from-bmad", "--non-interactive", "--no-shim", str(resumable)]
+                        )
+                self.assertEqual(rc_mid, 1)
+                self.assertFalse((resumable / "_bmad").exists())
+                reg_mid = json.loads((tmp / ".worklens" / "registry.json").read_text(encoding="utf-8"))
+                entry_mid = reg_mid["projects"][str(resumable.resolve())]
+                self.assertTrue(entry_mid["pending_bmad_helper"])
+                self.assertTrue(Path(entry_mid["last_bmad_backup"]).is_dir())
+                saved_backup = entry_mid["last_bmad_backup"]
+
+                # Re-running without --from-bmad automatically installs the pending helper and preserves last_bmad_backup.
+                with redirect_stdout(io.StringIO()):
+                    rc_res = wl_install.main(
+                        ["--template-root", str(WORKLENS_ROOT), "--non-interactive", "--no-shim", str(resumable)]
+                    )
+                self.assertEqual(rc_res, 0)
+                self.assertTrue((resumable / ".agents" / "skills" / "work-migrate-bmad" / "SKILL.md").is_file())
+                reg_after = json.loads((tmp / ".worklens" / "registry.json").read_text(encoding="utf-8"))
+                entry_after = reg_after["projects"][str(resumable.resolve())]
+                self.assertNotIn("pending_bmad_helper", entry_after)
+                self.assertEqual(entry_after["last_bmad_backup"], saved_backup)
 
     def test_doctor_update_all_and_uninstall(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_str:
@@ -500,7 +605,10 @@ class WorklensInstallerTests(unittest.TestCase):
                 with redirect_stdout(io.StringIO()):
                     wl_install.main(["--template-root", str(WORKLENS_ROOT), "--non-interactive", "--no-shim", str(healthy)])
                     wl_install.main(["--template-root", str(WORKLENS_ROOT), "--non-interactive", "--no-shim", str(blocked)])
-                (blocked / "AGENTS.md").write_text((blocked / "AGENTS.md").read_text(encoding="utf-8").replace("v0.1.0", "v9.9.9"), encoding="utf-8")
+                (blocked / "AGENTS.md").write_text(
+                    (blocked / "AGENTS.md").read_text(encoding="utf-8").replace(f"v{CURRENT_VERSION}", "v9.9.9"),
+                    encoding="utf-8",
+                )
                 reg_path = tmp / ".worklens" / "registry.json"
                 reg_data = json.loads(reg_path.read_text(encoding="utf-8"))
                 reg_data["projects"][str(tmp / "deleted-repo")] = {"mode": "committed"}
@@ -552,23 +660,32 @@ class WorklensInstallerTests(unittest.TestCase):
             )
             self.assertEqual(proc_rel.returncode, 2)
 
-            # 3. Release-tag default checkout (v0.2.0 beats v0.2.0-rc.1) vs --ref main & first-run bootstrap-only dispatch.
+            # 3. Default stable tag skips prereleases (picks v0.1.0 when only v0.2.0-rc.1 is newer),
+            # explicit --ref accepts prereleases and SemVer '+' build metadata, and first-run bootstrap-only works.
             remote_src = tmp / "remote-worklens"
             shutil.copytree(WORKLENS_ROOT, remote_src, ignore=shutil.ignore_patterns(".git", ".agents", "__pycache__"))
             _git_init(remote_src, branch="main")
+            m_path = remote_src / "manifest.toml"
+
+            def _set_fixture_ver(ver: str) -> None:
+                m_path.write_text(
+                    re.sub(r'(?m)^version\s*=\s*"[^"]+"', f'version = "{ver}"', m_path.read_text(encoding="utf-8"), count=1),
+                    encoding="utf-8",
+                )
+
+            _set_fixture_ver("0.1.0")
             _git_commit_all(remote_src, "release 0.1.0")
             subprocess.run(["git", "-C", str(remote_src), "tag", "v0.1.0"], check=True, capture_output=True)
 
-            m_path = remote_src / "manifest.toml"
-            m_path.write_text(m_path.read_text(encoding="utf-8").replace('version = "0.1.0"', 'version = "0.2.0-rc.1"'), encoding="utf-8")
+            _set_fixture_ver("0.2.0-rc.1")
             _git_commit_all(remote_src, "rc 0.2.0-rc.1")
             subprocess.run(["git", "-C", str(remote_src), "tag", "v0.2.0-rc.1"], check=True, capture_output=True)
 
-            m_path.write_text(m_path.read_text(encoding="utf-8").replace('version = "0.2.0-rc.1"', 'version = "0.2.0"'), encoding="utf-8")
-            _git_commit_all(remote_src, "release 0.2.0")
-            subprocess.run(["git", "-C", str(remote_src), "tag", "v0.2.0"], check=True, capture_output=True)
+            _set_fixture_ver("0.2.0+build.5")
+            _git_commit_all(remote_src, "build metadata 0.2.0+build.5")
+            subprocess.run(["git", "-C", str(remote_src), "tag", "v0.2.0+build.5"], check=True, capture_output=True)
 
-            m_path.write_text(m_path.read_text(encoding="utf-8").replace('version = "0.2.0"', 'version = "0.3.0"'), encoding="utf-8")
+            _set_fixture_ver("0.3.0")
             _git_commit_all(remote_src, "untagged main 0.3.0")
 
             env_repo = {**env, "WORKLENS_REPO_URL": str(remote_src)}
@@ -594,22 +711,62 @@ class WorklensInstallerTests(unittest.TestCase):
             self.assertFalse((dl_cwd / "AGENTS.md").exists())
             self.assertFalse((dl_cwd / ".agents").exists())
 
-            # Installed shim with zero args installs latest stable tag v0.2.0 (not v0.2.0-rc.1 or untagged 0.3.0) into CWD,
-            # even when CWD path contains an ampersand (&).
+            # Installed shim with zero args skips v0.2.0-rc.1 and picks latest stable tag (v0.2.0+build.5 > v0.1.0),
+            # even when CWD path contains an ampersand (&). Let's first test a prerelease-only-newer remote picks v0.1.0!
+            rc_only_remote = tmp / "rc-only-remote"
+            shutil.copytree(WORKLENS_ROOT, rc_only_remote, ignore=shutil.ignore_patterns(".git", ".agents", "__pycache__"))
+            _git_init(rc_only_remote, branch="main")
+            rc_m = rc_only_remote / "manifest.toml"
+            rc_m.write_text(
+                re.sub(r'(?m)^version\s*=\s*"[^"]+"', 'version = "0.1.0"', rc_m.read_text(encoding="utf-8"), count=1),
+                encoding="utf-8",
+            )
+            _git_commit_all(rc_only_remote, "stable 0.1.0")
+            subprocess.run(["git", "-C", str(rc_only_remote), "tag", "v0.1.0"], check=True, capture_output=True)
+            rc_m.write_text(
+                re.sub(r'(?m)^version\s*=\s*"[^"]+"', 'version = "0.2.0-rc.1"', rc_m.read_text(encoding="utf-8"), count=1),
+                encoding="utf-8",
+            )
+            _git_commit_all(rc_only_remote, "rc 0.2.0-rc.1")
+            subprocess.run(["git", "-C", str(rc_only_remote), "tag", "v0.2.0-rc.1"], check=True, capture_output=True)
+
             target = tmp / "R&D target"
             target.mkdir()
             _git_init(target)
-            proc_tag = subprocess.run(
+            proc_stable = subprocess.run(
                 ["cmd.exe", "/c", str(shim_path), "--non-interactive"],
                 cwd=target,
+                capture_output=True,
+                text=True,
+                env={**env, "WORKLENS_CACHE_ROOT": str(tmp / "rc-cache"), "WORKLENS_REPO_URL": str(rc_only_remote)},
+                timeout=60,
+                check=False,
+            )
+            self.assertEqual(proc_stable.returncode, 0, msg=proc_stable.stdout + "\n" + proc_stable.stderr)
+            self.assertIn("<!-- worklens:start v0.1.0 -->", (target / "AGENTS.md").read_text(encoding="utf-8"))
+
+            # Explicit --ref v0.2.0-rc.1 installs the prerelease tag, and --ref v0.2.0+build.5 accepts SemVer '+' metadata.
+            proc_rc = subprocess.run(
+                ["cmd.exe", "/c", str(shim_path), "install", str(target), "--ref", "v0.2.0-rc.1", "--non-interactive", "--no-shim"],
                 capture_output=True,
                 text=True,
                 env=env_repo,
                 timeout=60,
                 check=False,
             )
-            self.assertEqual(proc_tag.returncode, 0, msg=proc_tag.stdout + "\n" + proc_tag.stderr)
-            self.assertIn("<!-- worklens:start v0.2.0 -->", (target / "AGENTS.md").read_text(encoding="utf-8"))
+            self.assertEqual(proc_rc.returncode, 0, msg=proc_rc.stdout + "\n" + proc_rc.stderr)
+            self.assertIn("<!-- worklens:start v0.2.0-rc.1 -->", (target / "AGENTS.md").read_text(encoding="utf-8"))
+
+            proc_build = subprocess.run(
+                ["cmd.exe", "/c", str(shim_path), "install", str(target), "--ref", "v0.2.0+build.5", "--non-interactive", "--no-shim"],
+                capture_output=True,
+                text=True,
+                env=env_repo,
+                timeout=60,
+                check=False,
+            )
+            self.assertEqual(proc_build.returncode, 0, msg=proc_build.stdout + "\n" + proc_build.stderr)
+            self.assertIn("<!-- worklens:start v0.2.0+build.5 -->", (target / "AGENTS.md").read_text(encoding="utf-8"))
 
             # Explicit --ref main picks up untagged v0.3.0 with quoted '&' path argument (quote-inversion safe).
             proc_main = subprocess.run(
@@ -660,7 +817,7 @@ class WorklensInstallerTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(proc_tl.returncode, 0, msg=proc_tl.stdout + "\n" + proc_tl.stderr)
-            self.assertIn("<!-- worklens:start v0.1.0 -->", (tagless_target / "AGENTS.md").read_text(encoding="utf-8"))
+            self.assertIn(f"<!-- worklens:start v{CURRENT_VERSION} -->", (tagless_target / "AGENTS.md").read_text(encoding="utf-8"))
 
             # Occupied unmanaged WORKLENS_PORTABLE_GIT_DIR guard rejects cleanly without deleting user files.
             unmanaged_pgit = tmp / "occupied-git"
@@ -720,10 +877,15 @@ class WorklensInstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_str:
             tmp = Path(tmp_str)
 
-            # 1. Pin drift in manifest.toml
+            # 1. Pin drift in manifest.toml (dynamically mutate active uv_version so pin bumps don't silently weaken test)
             t1 = _mutated_copy(tmp, "pin")
             m = t1 / "manifest.toml"
-            m.write_text(m.read_text(encoding="utf-8").replace('uv_version = "0.12.7"', 'uv_version = "0.99.9"'), encoding="utf-8")
+            active_uv = wl_install.load_manifest(WORKLENS_ROOT)["toolchain"]["uv_version"]
+            mutated_uv = "0.99.9" if active_uv != "0.99.9" else "0.99.8"
+            orig_m = m.read_text(encoding="utf-8")
+            updated_m = orig_m.replace(f'uv_version = "{active_uv}"', f'uv_version = "{mutated_uv}"', 1)
+            self.assertNotEqual(orig_m, updated_m, msg="Failed to mutate uv_version in manifest.toml fixture")
+            m.write_text(updated_m, encoding="utf-8")
             err = io.StringIO()
             with redirect_stderr(err):
                 self.assertEqual(wl_maintain.cmd_check(t1), 1)

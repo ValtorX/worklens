@@ -27,12 +27,12 @@ created: 2026-12-14
 
 ## What Was Done & Why
 - Added a **Confirm before writing** rule to `skills/work-plan/SKILL.md` so once questioning ends (including 0-question flows), the agent announces it has no more questions, summarizes the planned branch, single file vs. slices, clarified decisions, out-of-scope items, and Definition of Done, and waits for explicit user agreement before creating a branch, moving a backlog item, writing work files, or committing.
-- Preserved immediate saves for quick `_backlog/` additions (in `references/backlog.md`) and an explicit write-now override when the user already asked to write the plan immediately, without adding any pause to `work-build`.
-- Bumped `manifest.toml` to `0.2.3`, updated `README.md` (`work-plan` summary and `v0.2.3` core-kit footprint: 13 files / 423 lines / 52,707 bytes / ~13,177 est. tokens), and synced `.agents/` and `AGENTS.md`.
+- Preserved immediate saves and existing deletion confirmations for quick `_backlog/` saves and drops (in `references/backlog.md`), added the `work-plan` confirmation gate to `backlog.md` Start (keeping `work-build` immediate), and honored an explicit write-now override when the user already asked to write the plan immediately.
+- Bumped `manifest.toml` to `0.2.3`, removed the obsolete Roadmap section in `README.md`, re-measured every row in the `README.md` footprint table consistently with LF-normalized UTF-8 bytes (`v0.2.3` core kit: 13 files / 424 lines / 52,645 LF bytes / ~13,162 est. tokens), and synced `.agents/` and `AGENTS.md`.
 
 ## Verification & Review
 - **Tests:** Markdown/manifest-only change; 0 tests extended, 0 added, 0 removed, 0 older bugs found.
-- **`work-review`:** Combined fast-path review (`edge-case-claims`, `verification-gap`, `intent-simplicity`) returned clean (0 findings, 0 dropped noise, 0 `decision_needed`; mutation-guard digest matched).
+- **`work-review` & PR #8 CodeRabbit review:** Combined fast-path review returned clean (0 findings, 0 dropped noise, 0 `decision_needed`; mutation-guard digest matched). PR #8 CodeRabbit review patched 3 findings: exempted confirmed backlog drops from the plan-summary gate in `skills/work-plan/SKILL.md`, added the `work-plan` confirmation gate to Operation 3 (Start) in `skills/work-plan/references/backlog.md` (keeping `work-build` immediate), and standardized every row in `README.md`'s footprint table to LF-normalized UTF-8 bytes (`Bytes (LF)`).
 - **Verification commands (with `PYTHONDONTWRITEBYTECODE=1`):**
   - `uv run --no-project --python 3.12 installer\install.py --template-root . --mode local --local-rules agents --non-interactive --no-shim .` → synced `v0.2.3` cleanly
   - `uv run --no-project --python 3.12 installer\maintain.py check` → PASSED (`v0.2.3`, 4 managed skills, migration helper `work-migrate-bmad`)

@@ -93,12 +93,6 @@ Each branch work item uses minimal 4-field frontmatter (`id`, `type`, `status`, 
 3. Replaces `<!-- bmad-template:start/end -->` with `<!-- worklens:start vX.Y.Z -->` and unwraps `<!-- bmad:context -->` so accumulated repo docs remain intact in `AGENTS.md`.
 4. Never touches `_bmad-output/` (including `_bmad-output/.git`). Conditionally installs `.agents/skills/work-migrate-bmad/` when `_bmad-output/` or backed-up `_bmad/custom/` exists (and automatically refreshes it on subsequent `worklens-sync` runs while present, or reinstalls it via `--from-bmad`); the helper inventories all open BMad work into `docs/work/_backlog/` and dated branch folders after one confirmation, audits `AGENTS.md` rules against worklens, offers guarded `_bmad-output/` archive/retirement (requiring explicit confirmation and archive-tag/backup recoverability checks), and removes itself once confirmed finished.
 
-## Roadmap
-
-- **Stage 1a & 1b (complete):** Core skills (`work-plan`, `work-build` + `dotnet.md` + `batch-mode.md`, `work-review` + 5 lenses), dogfooded end-to-end on real multi-subsystem work.
-- **Stage 2 (complete):** `azure-devops-sync` adapted for `docs/work/` (monotonic `New`/`Active`/`Resolved` states, local `ado_sync_hash`, title-match duplicate guard, BMad tag→ID backfill, 12/12 stdlib unit tests).
-- **Stage 3 (complete):** Zero-admin Windows `worklens-sync` bootstrapper + stdlib `installer/install.py` (`%USERPROFILE%\.local\PortableGit`, `%USERPROFILE%\.worklens\`, release-tag sync, versioned downgrade guard, automatic BMad detection + verified external backup + `work-migrate-bmad`, `installer/maintain.py`, CI/release workflow).
-
 ## License
 
 MIT License — see [`LICENSE`](LICENSE).

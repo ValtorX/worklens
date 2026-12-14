@@ -5,7 +5,7 @@ Operational rules for AI agents maintaining `ValtorX/worklens` (lean Definition-
 ## Repository structure & source of truth
 
 - Canonical skills live under `skills/` (`work-plan`, `work-build`, `work-review`, `azure-devops-sync`), conditional BMad migration helper lives under `migration/work-migrate-bmad/`, shared rules live in `rules/agents-rules.md`, and toolchain/payload pins live in `manifest.toml`.
-- **Local dogfooded skills:** `.agents/` is excluded locally via `.git/info/exclude` so the public repo stays strictly canonical with zero duplicate skill copies. Never edit `.agents/skills/` directly — edit `skills/` and re-run local self-sync (`uv run --no-project --python 3.12 installer\install.py --template-root . --mode local --local-rules none --non-interactive --no-shim .`).
+- **Local dogfooded skills:** `.agents/` is excluded locally via `.git/info/exclude` so the public repo stays strictly canonical with zero duplicate skill copies. Never edit `.agents/skills/` directly — edit `skills/` and re-run local self-sync (`uv run --no-project --python 3.12 installer\install.py --template-root . --mode local --local-rules agents --non-interactive --no-shim .`).
 - **Dogfooded work records:** `docs/work/` is committed directly in this repository, providing authentic examples of `worklens` records alongside real code/doc changes.
 - Keep all skills and rules **100% project-agnostic** (no hardcoded organization names, project names, credentials, or personal emails) and **tool-neutral** (never reference host-specific tool names like `runSubagent`; rely only on `.agents/skills/` + `AGENTS.md`).
 - Keep prompts concise and progressively disclosed — do not let `skills/work-build/SKILL.md` grow into a mega-skill; push conditional mechanics into focused `references/` files loaded only when needed.
@@ -30,7 +30,7 @@ uv run --no-project --python 3.12 -m unittest discover -s installer\tests -v
 uv run --no-project --python 3.12 -m unittest discover -s skills\azure-devops-sync\scripts\tests -v
 ```
 
-<!-- worklens:start v0.2.5 -->
+<!-- worklens:start v0.3.0 -->
 ## Shared Worklens & Engineering Standards
 
 - **Worklens updates:** Re-run `worklens-sync` to update shared skills and rules; never hand-edit inside `<!-- worklens:start ... -->` / `<!-- worklens:end -->`.

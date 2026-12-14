@@ -47,19 +47,18 @@ Works with harnesses that support `.agents/skills/`, `AGENTS.md`, and subagents 
 | Skill | Purpose |
 | --- | --- |
 | **`work-plan`** | Optional upfront adversarial clarification and built-in backlog management. Inspects the repo first, asks one sharp question at a time, summarizes the plan for confirmation before creating `docs/work/YYYY-MM-DD-<branch-slug>/01-<slug>.md` (or numbered slices) and committing it locally, or saves/lists/drops/starts items in `docs/work/_backlog/`. Never writes production code. |
-| **`work-build`** | One-shot build, verify, auto-review, auto-patch, finalize, and commit locally on the feature branch. Auto-branches off `main`/`master`/`develop` for new requests or starts from a `docs/work/_backlog/` item, enforces minimal extend-first high-level testing (and Red → Green for bugs), fixes verified bugs encountered (including pre-existing ones, in separate commits when cleanly separable), resumes from `status: blocked`, and halts only on genuine ambiguity or contract-changing decisions. |
-| **`work-review`** | Runs session-context-free read-only review lenses against the code diff (excluding `docs/work/`), verifies every finding against actual code, applies safe verified fixes (including encountered older bugs), and halts only for `decision_needed` items. Uses 1 combined reviewer subagent for small low-risk diffs and 3–5 specialized lenses for non-trivial diffs. |
+| **`work-build`** | One-shot build, verify, auto-review, auto-patch, finalize, and commit locally on the feature branch. Auto-branches off `main`/`master`/`develop` for new requests or starts from a `docs/work/_backlog/` item, enforces minimal extend-first high-level testing (and Red → Green for bugs), fixes verified bugs encountered (including pre-existing ones, in separate commits when cleanly separable), runs a 1-pass whole-branch integration review after completing multi-slice folders, resumes from `status: blocked`, and halts only on genuine ambiguity or contract-changing decisions. |
+| **`work-review`** | Runs session-context-free read-only review lenses against the diff (excluding `docs/work/`) alongside `git diff --check`, verifies every finding against actual code (and `AGENTS.md` read-only checks on standalone reviews), applies safe verified fixes (including encountered older bugs), and halts only for `decision_needed` items. Always runs all 3 core lenses in parallel (sharding `correctness-adversarial.md` on large diffs) plus conditional `risk-and-compat.md` when triggered. |
 | **`azure-devops-sync`** | Discovers and syncs `docs/work/YYYY-MM-DD-<branch-slug>/01-*.md` items and Human Touch Hours Story Points to Azure DevOps under explicitly confirmed parent work item(s), with monotonic `New`/`Active`/`Resolved` states, zero ADO tag pollution, local `ado_sync_hash` idempotency, title-match duplicate guard, and legacy BMad tag→ID backfill (`--backfill-bmad-tags`). |
 
 ### Review Lenses (`skills/work-review/references/`)
 
-- **Always on (non-trivial diffs):**
-  - `edge-case-claims.md` — control-flow/boundary path tracing, deletion regressions, and optional post-trace claims check
-  - `verification-gap.md` — concrete regression demonstrations verified against real test assertions
-  - `intent-simplicity.md` — request/non-goal alignment plus anti-overengineering & duplication check
-- **Conditional (diff-triggered):**
-  - `runtime-concurrency-data.md` — async/threading/locks, transactions/rollback/N+1, resource/pool lifetimes, plus `.NET` DI/EF Core specifics
-  - `security-compat.md` — auth/tenant isolation, input safety, secrets/PII, wire/DTO/schema backwards compatibility
+- **Always on (every diff, in parallel):**
+  - `correctness-adversarial.md` — zero-prose hunk-by-hunk adversarial falsification across all file types (code, scripts, CI, configs, procedural Markdown/skills), two-way cross-file impact, and large-diff sharding (`> 6` files or `> ~300` lines)
+  - `verification-tests.md` — single owner of all test auditing: DoD/fixed-bug/guardrail coverage demonstrations, test assertion quality/portability/flakiness, strict extend-first anti-test-bloat, and removed-test / `AGENTS.md` opt-out checks
+  - `intent-simplicity.md` — `Request`/DoD/non-goal alignment, optional standalone `{claims}` verification, cross-file rule/doc factual consistency, and anti-overengineering/duplication/dead-code checks
+- **Conditional (diff-triggered with inline matched trigger domains):**
+  - `risk-and-compat.md` — concurrency/shared state/atomicity/lifetimes, DB/ORM/transactions/migrations (plus `.NET` DI/EF Core specifics), auth/tenant isolation, shell/subprocess/CLI quoting & git/destructive/filesystem ops, secrets/PII/public-remote exposure, and API/DTO/CLI/config/schema/cross-platform compatibility
 
 ## Work Record Layout (`docs/work/`)
 
@@ -80,17 +79,17 @@ docs/work/
 
 Each branch work item uses minimal 4-field frontmatter (`id`, `type`, `status`, `created`) and four sections: **Request**, **Definition of Done**, **What Was Done & Why**, and **Verification & Review**. Starting a backlog item moves (never copies) the file from `_backlog/` into the new branch folder. If `docs/work/` is its own nested Git checkout (e.g. an ignored clone or linked records worktree), work records are committed inside `docs/work/` on its current branch (never `git add -f` in the outer repo), and unpushed commits or missing upstream are reported without guessing a remote.
 
-## Measured Instruction Footprint (`v0.2.5`)
+## Measured Instruction Footprint (`v0.3.0`)
 
 | Surface | Files | Lines | Bytes (LF) | Est. Tokens |
 | --- | ---: | ---: | ---: | ---: |
 | Always-on (`rules/agents-rules.md`) | 1 | 14 | 2,617 | ~655 |
-| Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 129 | 19,606 | ~4,902 |
-| Multi-slice batch add-on (`work-build/references/batch-mode.md`, loaded only for 2+ slices) | 1 | 31 | 4,900 | ~1,225 |
+| Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 133 | 22,630 | ~5,658 |
+| Multi-slice batch add-on (`work-build/references/batch-mode.md`, loaded only for 2+ slices) | 1 | 47 | 10,402 | ~2,601 |
 | Built-in backlog add-on (`work-plan/references/backlog.md`, loaded only when backlog is used) | 1 | 54 | 5,927 | ~1,482 |
 | Nested `docs/work/` repo add-on (`work-plan/references/nested-work-repo.md`, loaded only when nested) | 1 | 25 | 4,840 | ~1,210 |
-| Per review lens subagent (isolated, 0 bytes in main session) | 1 | 20–27 | 2,009–3,157 | ~503–790 |
-| Entire core kit (`rules/` + `work-plan` / `work-build` / `work-review`) | 13 | 425 | 52,922 | ~13,231 |
+| Per review lens subagent (isolated, 0 bytes in main session) | 1 | 20–27 | 2,757–4,073 | ~690–1,019 |
+| Entire core kit (`rules/` + `work-plan` / `work-build` / `work-review`) | 12 | 422 | 62,546 | ~15,637 |
 
 ## Migrating From `bmad-template`
 

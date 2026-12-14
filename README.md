@@ -84,12 +84,12 @@ Each branch work item uses minimal 4-field frontmatter (`id`, `type`, `status`, 
 | Surface | Files | Lines | Bytes (LF) | Est. Tokens |
 | --- | ---: | ---: | ---: | ---: |
 | Always-on (`rules/agents-rules.md`) | 1 | 14 | 2,617 | ~655 |
-| Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 132 | 21,483 | ~5,371 |
-| Multi-slice batch add-on (`work-build/references/batch-mode.md`, loaded only for 2+ slices) | 1 | 46 | 8,943 | ~2,236 |
+| Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 133 | 22,630 | ~5,658 |
+| Multi-slice batch add-on (`work-build/references/batch-mode.md`, loaded only for 2+ slices) | 1 | 47 | 10,402 | ~2,601 |
 | Built-in backlog add-on (`work-plan/references/backlog.md`, loaded only when backlog is used) | 1 | 54 | 5,927 | ~1,482 |
 | Nested `docs/work/` repo add-on (`work-plan/references/nested-work-repo.md`, loaded only when nested) | 1 | 25 | 4,840 | ~1,210 |
-| Per review lens subagent (isolated, 0 bytes in main session) | 1 | 20–27 | 2,757–3,778 | ~690–945 |
-| Entire core kit (`rules/` + `work-plan` / `work-build` / `work-review`) | 12 | 420 | 59,645 | ~14,912 |
+| Per review lens subagent (isolated, 0 bytes in main session) | 1 | 20–27 | 2,757–4,073 | ~690–1,019 |
+| Entire core kit (`rules/` + `work-plan` / `work-build` / `work-review`) | 12 | 422 | 62,546 | ~15,637 |
 
 ## Migrating From `bmad-template`
 

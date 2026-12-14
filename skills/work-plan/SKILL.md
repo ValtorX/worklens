@@ -5,7 +5,7 @@ description: Clarify requirements and write a concise work record under docs/wor
 
 # Work Plan
 
-Clarify a request into one or more crisp, falsifiable work files under `docs/work/YYYY-MM-DD-<branch-slug>/` before any production code is written, or manage unstarted/waiting items in `docs/work/_backlog/`.
+Clarify a request into one or more crisp, falsifiable work files under `docs/work/YYYY-MM-DD-<branch-slug>/` before any production code is written, or manage branchless or waiting items in `docs/work/_backlog/`.
 
 ## Backlog Mode
 
@@ -59,10 +59,8 @@ For multi-item features, also write `00-overview.md` with the overall Request ("
 
 ## Commit the Plan
 
-Determine which repository owns `docs/work/`: first check whether `docs/work/` (when present) is its own Git work tree (`git -C docs/work rev-parse --show-toplevel` differs from the outer repo root, independently of `git check-ignore`); otherwise check whether `docs/work/` is git-ignored (`git check-ignore -q docs/work`).
+If `docs/work/` exists and `git -C docs/work rev-parse --show-toplevel` differs from the outer repo root (checked independently of `git check-ignore`), read [references/nested-work-repo.md](references/nested-work-repo.md) and follow it.
 
-- **Nested `docs/work/` Git checkout:** Never create or switch branches inside `docs/work/` (HALT if `docs/work/` is on a detached HEAD). Stage only the new folder (plus any moved-from `_backlog/<slug>.md` deletion) by explicit path inside `docs/work/` (`git -C docs/work ...`, never `git add -f` in the outer repo) and commit on `docs/work/`'s current branch (`docs: plan <branch-slug>`, or project commit conventions in `AGENTS.md` when specified).
-- **Tracked in outer repo:** Stage **only** `docs/work/YYYY-MM-DD-<branch-slug>/` (plus the moved-from `docs/work/_backlog/<slug>.md` deletion when starting a tracked backlog item) by explicit path — never sweeping in unrelated edits — and create one attribution-free local commit: `docs: plan <branch-slug>` (or follow project commit conventions in `AGENTS.md` when specified).
-- **Git-ignored, not its own Git repo:** Leave it unstaged and never `git add -f`.
+Otherwise, if `docs/work/` is not git-ignored (`git check-ignore -q docs/work`), stage **only** `docs/work/YYYY-MM-DD-<branch-slug>/` (plus the moved-from `docs/work/_backlog/<slug>.md` deletion when starting a tracked backlog item) by explicit path — never sweeping in unrelated edits — and create one attribution-free local commit: `docs: plan <branch-slug>` (or follow project commit conventions in `AGENTS.md` when specified). When `docs/work/` is git-ignored, leave it unstaged and never `git add -f`.
 
-Report the branch, created file(s), commit hash (if committed), and that `work-build` is ready to run.
+Report the branch, created file(s), commit hash (if committed), any unpushed nested `docs/work/` status, and that `work-build` is ready to run.

@@ -913,6 +913,7 @@ class WorklensInstallerTests(unittest.TestCase):
             wt_a = tmp / "wt&a"  # includes shell metacharacter (&) to verify quoting in suggested command
             wt_b = tmp / "wt-b"
             wt_stale = tmp / "wt-stale"
+            wt_docs_work = wt_main / "docs" / "work"
             subprocess.run(
                 ["git", "-C", str(wt_main), "worktree", "add", "-b", "feat/a", str(wt_a)],
                 env=env_git,
@@ -931,13 +932,20 @@ class WorklensInstallerTests(unittest.TestCase):
                 check=True,
                 capture_output=True,
             )
+            subprocess.run(
+                ["git", "-C", str(wt_main), "worktree", "add", "-b", "records", str(wt_docs_work)],
+                env=env_git,
+                check=True,
+                capture_output=True,
+            )
             # Delete wt_stale on disk without pruning so git marks it prunable; live checks must ignore it.
             shutil.rmtree(wt_stale)
 
             exclude_path = wt_main / ".git" / "info" / "exclude"
+            exclude_path.write_text("/docs/work\n", encoding="utf-8")
 
             with mock.patch.dict(os.environ, self._env(tmp), clear=False):
-                # 1. Installing in wt_main reports unsynced live siblings wt_a & wt_b (not prunable wt_stale).
+                # 1. Installing in wt_main reports unsynced live siblings wt_a & wt_b (not prunable wt_stale or nested docs/work).
                 out_main = io.StringIO()
                 with redirect_stdout(out_main):
                     rc_main = wl_install.main(
@@ -948,13 +956,18 @@ class WorklensInstallerTests(unittest.TestCase):
                 self.assertIn(wl_install._format_sync_cmd(wt_a.resolve()), main_txt)
                 self.assertIn(wl_install._format_sync_cmd(wt_b.resolve()), main_txt)
                 self.assertNotIn("wt-stale", main_txt)
+                self.assertNotIn(str(wt_docs_work.resolve()), main_txt)
+                # list_live_sibling_worktrees stays unfiltered so exclude protection still sees an already-synced docs/work.
+                self.assertTrue(
+                    any(wl_install._same_path(p, wt_docs_work) for p in wl_install.list_live_sibling_worktrees(wt_main))
+                )
                 if os.name == "nt":
                     self.assertEqual(
                         wl_install._format_sync_cmd(Path(r"C:\src\cost$cache's")),
                         "worklens-sync 'C:\\src\\cost$cache''s'",
                     )
 
-                # 2. doctor warns about unsynced siblings but exits 0.
+                # 2. doctor warns about unsynced siblings (not nested docs/work) and exits 0.
                 out_doc = io.StringIO()
                 with redirect_stdout(out_doc):
                     rc_doc = wl_install.main(["--template-root", str(WORKLENS_ROOT), "doctor", str(wt_main)])
@@ -964,15 +977,26 @@ class WorklensInstallerTests(unittest.TestCase):
                 self.assertIn(wl_install._format_sync_cmd(wt_a.resolve()), doc_txt)
                 self.assertIn(wl_install._format_sync_cmd(wt_b.resolve()), doc_txt)
                 self.assertNotIn("wt-stale", doc_txt)
+                self.assertNotIn(str(wt_docs_work.resolve()), doc_txt)
 
-                # 3. Sync wt_a (local-rules=agents) and wt_b (local-rules=none); shared exclude retains /AGENTS.md.
-                with redirect_stdout(io.StringIO()):
+                # 3. Sync wt_a (local-rules=agents) -> reports unsynced wt_b but never nested docs/work (same for doctor from wt_a);
+                #    then sync wt_b (local-rules=none); shared exclude retains /AGENTS.md.
+                out_a = io.StringIO()
+                with redirect_stdout(out_a):
                     self.assertEqual(
                         wl_install.main(
                             ["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--local-rules", "agents", "--non-interactive", "--no-shim", str(wt_a)]
                         ),
                         0,
                     )
+                self.assertIn(wl_install._format_sync_cmd(wt_b.resolve()), out_a.getvalue())
+                self.assertNotIn(str(wt_docs_work.resolve()), out_a.getvalue())
+                out_doc_a = io.StringIO()
+                with redirect_stdout(out_doc_a):
+                    self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "doctor", str(wt_a)]), 0)
+                self.assertIn(wl_install._format_sync_cmd(wt_b.resolve()), out_doc_a.getvalue())
+                self.assertNotIn(str(wt_docs_work.resolve()), out_doc_a.getvalue())
+                with redirect_stdout(io.StringIO()):
                     self.assertEqual(
                         wl_install.main(
                             ["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--local-rules", "none", "--non-interactive", "--no-shim", str(wt_b)]
@@ -983,12 +1007,18 @@ class WorklensInstallerTests(unittest.TestCase):
                 self.assertIn("/.agents/skills/work-build/", ex_after_b)
                 self.assertIn("/AGENTS.md", ex_after_b)
 
-                # All live siblings synced (wt_b opted out of AGENTS.md via local-rules=none) -> doctor has zero warnings.
+                # All live code siblings synced (wt_b opted out of AGENTS.md via local-rules=none; nested docs/work skipped)
+                # -> doctor from wt_main and wt_a both have zero warnings.
                 out_doc_clean = io.StringIO()
                 with redirect_stdout(out_doc_clean):
                     self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "doctor", str(wt_main)]), 0)
                 self.assertNotIn("warning", out_doc_clean.getvalue().lower())
                 self.assertNotIn("missing worklens", out_doc_clean.getvalue().lower())
+                out_doc_clean_a = io.StringIO()
+                with redirect_stdout(out_doc_clean_a):
+                    self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "doctor", str(wt_a)]), 0)
+                self.assertNotIn("warning", out_doc_clean_a.getvalue().lower())
+                self.assertNotIn("missing worklens", out_doc_clean_a.getvalue().lower())
 
                 # 4. Missing AGENTS.md worklens block on wt_a triggers doctor warning (still exit 0).
                 (wt_a / "AGENTS.md").write_text("# User only\n", encoding="utf-8")

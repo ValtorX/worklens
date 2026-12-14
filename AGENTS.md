@@ -17,6 +17,7 @@ Operational rules for AI agents maintaining `ValtorX/worklens` (lean Definition-
 - Never commit or push code, script, test, build, or CI changes directly to protected branches (`main`, `master`, `develop`). Strictly non-code documentation/Markdown updates (`docs/`, `README.md`, `AGENTS.md`) may be committed and pushed directly on `main` (fall back to a feature branch if remote branch protection blocks it).
 - Pushing feature branches is allowed. Always ask the user before opening a pull request to merge into a protected branch — and permission to open a PR is not permission to merge it.
 - Commit messages and pull request titles/descriptions must carry no AI attribution (no `Co-Authored-By` trailer for a model or agent, no model/harness name, no "Generated with ..." line).
+- When addressing CodeRabbit (or other reviewer) findings on a pull request, reply directly to each addressed review thread citing the fix commit hash (no AI attribution) and resolve the thread once pushed.
 - Never commit a secret (PAT, password, token, client secret, or connection string with credentials).
 
 ## Verification commands
@@ -29,10 +30,11 @@ uv run --no-project --python 3.12 -m unittest discover -s installer\tests -v
 uv run --no-project --python 3.12 -m unittest discover -s skills\azure-devops-sync\scripts\tests -v
 ```
 
-<!-- worklens:start v0.2.0 -->
+<!-- worklens:start v0.2.1 -->
 ## Shared Worklens & Engineering Standards
 
 - **Worklens updates:** Re-run `worklens-sync` to update shared skills and rules; never hand-edit inside `<!-- worklens:start ... -->` / `<!-- worklens:end -->`.
+- **Rule precedence:** Project-specific rules in `AGENTS.md` outside this managed block win whenever they are stricter or more specific (e.g., commit conventions, branch/push restrictions, test policies), without weakening core safety invariants (secrets, destructive git, no AI attribution).
 - **Work records:** Track active/completed work in `docs/work/YYYY-MM-DD-<branch-slug>/01-<slug>.md` (normalized `/` to `-`, optional `00-overview.md`) and unstarted or waiting items in `docs/work/_backlog/<slug>.md`. External trackers (Azure DevOps / GitHub Issues) are optional.
 - **Verification & review:** Run real verification checks before claiming done. Fix every verified bug encountered during work (including pre-existing ones), never deferring it to an issue or backlog; stop and ask only when the fix requires a contract, API, schema, auth, or policy-restricted decision.
 - **Git safety & hygiene:**
@@ -41,5 +43,5 @@ uv run --no-project --python 3.12 -m unittest discover -s skills\azure-devops-sy
   - Pushing feature branches is allowed. Always ask the user before opening a pull request to merge into a protected branch — and permission to open a PR is not permission to merge it.
   - Commit messages and PR titles/descriptions must carry no AI attribution (no `Co-Authored-By` trailer for a model or agent, no model/harness name, no "Generated with ..." line).
 - **Secrets:** Never commit a secret (PAT, password, token, client secret, or connection string with credentials).
-- **Windows long paths:** Pass `git -c core.longpaths=true worktree add <path> <rev>` and set `git config core.longpaths true` inside the worktree when creating git worktrees on Windows.
+- **Git worktrees:** On Windows, pass `git -c core.longpaths=true worktree add <path> <rev>` and set `git config core.longpaths true` inside the worktree. Run `worklens-sync` in new worktrees when `worklens` is not tracked there.
 <!-- worklens:end -->

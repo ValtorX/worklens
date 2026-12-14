@@ -4,6 +4,29 @@ Lean, tool-agnostic Definition-of-Done workflow for AI coding agents — built a
 
 `worklens` ships **only** `.agents/skills/` + a short `AGENTS.md` rules block. No framework runtime, no spec-chain bureaucracy, and no vendor-specific agent wrappers.
 
+## Quick Start (Windows — Zero Admin Rights)
+
+`worklens-sync.cmd` requires no admin rights, no pre-installed Python, no pre-installed Node.js, and no pre-installed Git. It bootstraps pinned `uv`, `PortableGit` (`%USERPROFILE%\.local\PortableGit`), and Python 3.12, caches `worklens` under `%USERPROFILE%\.worklens`, and syncs from the latest `v*` release tag by default:
+
+1. **Bootstrap once** from anywhere (adds `worklens-sync` to User `PATH` without touching your current directory):
+
+```powershell
+curl.exe -fsSLo "$env:TEMP\worklens-sync.cmd" https://github.com/ValtorX/worklens/releases/latest/download/worklens-sync.cmd
+if ($LASTEXITCODE -eq 0) { & "$env:TEMP\worklens-sync.cmd" }
+```
+
+2. **Open a new terminal**, `cd` into your project folder, and sync:
+
+```powershell
+worklens-sync                           # committed mode (default; latest v* release tag)
+worklens-sync --mode local              # local mode via .git/info/exclude
+worklens-sync --ref main                # opt-in to main branch instead of latest release tag
+worklens-sync --from-bmad               # migrate an existing BMad repo (with verified backup)
+worklens-sync doctor                    # verify toolchain, installed skills & linked worktrees
+worklens-sync update-all                # update all registered projects
+worklens-sync uninstall                 # cleanly remove worklens-managed files (worktree-safe)
+```
+
 ## Supported Harnesses
 
 Works with harnesses that support `.agents/skills/`, `AGENTS.md`, and subagents — including **GitHub Copilot**, **Antigravity**, and **Claude**.
@@ -60,30 +83,7 @@ Each branch work item uses minimal 4-field frontmatter (`id`, `type`, `status`, 
 | Per review lens subagent (isolated, 0 bytes in main session) | 1 | 20–27 | 2,009–3,183 | ~503–796 |
 | Entire core kit (`rules/` + `work-plan` / `work-build` / `work-review`) | 12 | 403 | 50,707 | ~12,677 |
 
-## Quick Start (Windows — Zero Admin Rights)
-
-`worklens-sync.cmd` requires no admin rights, no pre-installed Python, no pre-installed Node.js, and no pre-installed Git. It bootstraps pinned `uv`, `PortableGit` (`%USERPROFILE%\.local\PortableGit`), and Python 3.12, caches `worklens` under `%USERPROFILE%\.worklens`, and syncs from the latest `v*` release tag by default:
-
-1. **Bootstrap once** from anywhere (adds `worklens-sync` to User `PATH` without touching your current directory):
-
-```powershell
-curl.exe -fsSLo "$env:TEMP\worklens-sync.cmd" https://github.com/ValtorX/worklens/releases/latest/download/worklens-sync.cmd
-if ($LASTEXITCODE -eq 0) { & "$env:TEMP\worklens-sync.cmd" }
-```
-
-2. **Open a new terminal**, `cd` into your project folder, and sync:
-
-```powershell
-worklens-sync                           # committed mode (default; latest v* release tag)
-worklens-sync --mode local              # local mode via .git/info/exclude
-worklens-sync --ref main                # opt-in to main branch instead of latest release tag
-worklens-sync --from-bmad               # migrate an existing BMad repo (with verified backup)
-worklens-sync doctor                    # verify toolchain, installed skills & linked worktrees
-worklens-sync update-all                # update all registered projects
-worklens-sync uninstall                 # cleanly remove worklens-managed files (worktree-safe)
-```
-
-### Migrating From `bmad-template`
+## Migrating From `bmad-template`
 
 `worklens-sync` automatically detects existing BMad installations (`_bmad/`, BMad skills, `<!-- bmad-template:start -->`, `<!-- bmad:context -->`, legacy exclude/instructions) and prompts interactively to migrate (or runs non-interactively with `--from-bmad`):
 

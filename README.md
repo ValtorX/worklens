@@ -4,6 +4,29 @@ Lean, tool-agnostic Definition-of-Done workflow for AI coding agents — built a
 
 `worklens` ships **only** `.agents/skills/` + a short `AGENTS.md` rules block. No framework runtime, no spec-chain bureaucracy, and no vendor-specific agent wrappers.
 
+## Quick Start (Windows — Zero Admin Rights)
+
+`worklens-sync.cmd` requires no admin rights, no pre-installed Python, no pre-installed Node.js, and no pre-installed Git. It bootstraps pinned `uv`, `PortableGit` (`%USERPROFILE%\.local\PortableGit`), and Python 3.12, caches `worklens` under `%USERPROFILE%\.worklens`, and syncs from the latest `v*` release tag by default:
+
+1. **Bootstrap once** from anywhere (adds `worklens-sync` to User `PATH` without touching your current directory):
+
+```powershell
+curl.exe -fsSLo "$env:TEMP\worklens-sync.cmd" https://github.com/ValtorX/worklens/releases/latest/download/worklens-sync.cmd
+if ($LASTEXITCODE -eq 0) { & "$env:TEMP\worklens-sync.cmd" }
+```
+
+2. **Open a new terminal**, `cd` into your project folder, and sync:
+
+```powershell
+worklens-sync                           # committed mode (default; latest v* release tag)
+worklens-sync --mode local              # local mode via .git/info/exclude
+worklens-sync --ref main                # opt-in to main branch instead of latest release tag
+worklens-sync --from-bmad               # migrate an existing BMad repo (with verified backup)
+worklens-sync doctor                    # verify toolchain, installed skills & linked worktrees
+worklens-sync update-all                # update all registered projects
+worklens-sync uninstall                 # cleanly remove worklens-managed files (worktree-safe)
+```
+
 ## Supported Harnesses
 
 Works with harnesses that support `.agents/skills/`, `AGENTS.md`, and subagents — including **GitHub Copilot**, **Antigravity**, and **Claude**.
@@ -47,50 +70,27 @@ docs/work/
     └── 02-calculation-api.md
 ```
 
-Each branch work item uses minimal 4-field frontmatter (`id`, `type`, `status`, `created`) and four sections: **Request**, **Definition of Done**, **What Was Done & Why**, and **Verification & Review**. Starting a backlog item moves (never copies) the file from `_backlog/` into the new branch folder.
+Each branch work item uses minimal 4-field frontmatter (`id`, `type`, `status`, `created`) and four sections: **Request**, **Definition of Done**, **What Was Done & Why**, and **Verification & Review**. Starting a backlog item moves (never copies) the file from `_backlog/` into the new branch folder. If `docs/work/` is git-ignored by the outer repo and is its own Git checkout, work records are committed inside `docs/work/` on its current branch (never `git add -f` in the outer repo).
 
-## Measured Instruction Footprint (`v0.2.0`)
+## Measured Instruction Footprint (`v0.2.1`)
 
 | Surface | Files | Lines | Bytes | Est. Tokens |
 | --- | ---: | ---: | ---: | ---: |
-| Always-on (`rules/agents-rules.md`) | 1 | 12 | 1,938 | ~485 |
-| Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 126 | 18,088 | ~4,522 |
-| Multi-slice batch add-on (`work-build/references/batch-mode.md`, loaded only for 2+ slices) | 1 | 30 | 4,121 | ~1,031 |
-| Built-in backlog add-on (`work-plan/references/backlog.md`, loaded only when backlog is used) | 1 | 51 | 4,152 | ~1,038 |
-| Per review lens subagent (isolated, 0 bytes in main session) | 1 | 20–27 | 2,009–3,157 | ~503–790 |
-| Entire core kit (`rules/` + `work-plan` / `work-build` / `work-review`) | 12 | 388 | 42,866 | ~10,717 |
+| Always-on (`rules/agents-rules.md`) | 1 | 13 | 2,287 | ~572 |
+| Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 129 | 19,996 | ~4,999 |
+| Multi-slice batch add-on (`work-build/references/batch-mode.md`, loaded only for 2+ slices) | 1 | 31 | 5,629 | ~1,408 |
+| Built-in backlog add-on (`work-plan/references/backlog.md`, loaded only when backlog is used) | 1 | 56 | 7,493 | ~1,874 |
+| Per review lens subagent (isolated, 0 bytes in main session) | 1 | 20–27 | 2,009–3,183 | ~503–796 |
+| Entire core kit (`rules/` + `work-plan` / `work-build` / `work-review`) | 12 | 403 | 50,707 | ~12,677 |
 
-## Quick Start (Windows — Zero Admin Rights)
-
-`worklens-sync.cmd` requires no admin rights, no pre-installed Python, no pre-installed Node.js, and no pre-installed Git. It bootstraps pinned `uv`, `PortableGit` (`%USERPROFILE%\.local\PortableGit`), and Python 3.12, caches `worklens` under `%USERPROFILE%\.worklens`, and syncs from the latest `v*` release tag by default:
-
-1. **Bootstrap once** from anywhere (adds `worklens-sync` to User `PATH` without touching your current directory):
-
-```powershell
-curl.exe -fsSLo "$env:TEMP\worklens-sync.cmd" https://github.com/ValtorX/worklens/releases/latest/download/worklens-sync.cmd
-if ($LASTEXITCODE -eq 0) { & "$env:TEMP\worklens-sync.cmd" }
-```
-
-2. **Open a new terminal**, `cd` into your project folder, and sync:
-
-```powershell
-worklens-sync                           # committed mode (default; latest v* release tag)
-worklens-sync --mode local              # local mode via .git/info/exclude
-worklens-sync --ref main                # opt-in to main branch instead of latest release tag
-worklens-sync --from-bmad               # migrate an existing BMad repo (with verified backup)
-worklens-sync doctor                    # verify toolchain & installed skills
-worklens-sync update-all                # update all registered projects
-worklens-sync uninstall                 # cleanly remove worklens-managed files
-```
-
-### Migrating From `bmad-template`
+## Migrating From `bmad-template`
 
 `worklens-sync` automatically detects existing BMad installations (`_bmad/`, BMad skills, `<!-- bmad-template:start -->`, `<!-- bmad:context -->`, legacy exclude/instructions) and prompts interactively to migrate (or runs non-interactively with `--from-bmad`):
 
 1. Mandatorily copies all of `_bmad/custom/` (`config.toml`, `*.user.toml`, `project/`, `policies/`) to `%USERPROFILE%\.worklens\backups\<repo>-<timestamp>\` and verifies every file's SHA-256 before removing `_bmad/`.
 2. Removes BMad-managed skills (using `_bmad/.bmad-template-state.json` when present to leave project-owned `bmad-*` skills untouched; otherwise matching `bmad*`/`bmod-*` prefixes and backing up removed skills into the external backup before deletion), preserving unmanaged project skills.
 3. Replaces `<!-- bmad-template:start/end -->` with `<!-- worklens:start vX.Y.Z -->` and unwraps `<!-- bmad:context -->` so accumulated repo docs remain intact in `AGENTS.md`.
-4. Never touches `_bmad-output/` (including `_bmad-output/.git`). Conditionally installs `.agents/skills/work-migrate-bmad/` when `_bmad-output/` or backed-up `_bmad/custom/` exists (and automatically refreshes it on subsequent `worklens-sync` runs while present, or reinstalls it via `--from-bmad`); the helper inventories all open BMad work into `docs/work/_backlog/` and dated branch folders after one confirmation, audits `AGENTS.md` rules against worklens, and removes itself once confirmed finished.
+4. Never touches `_bmad-output/` (including `_bmad-output/.git`). Conditionally installs `.agents/skills/work-migrate-bmad/` when `_bmad-output/` or backed-up `_bmad/custom/` exists (and automatically refreshes it on subsequent `worklens-sync` runs while present, or reinstalls it via `--from-bmad`); the helper inventories all open BMad work into `docs/work/_backlog/` and dated branch folders after one confirmation, audits `AGENTS.md` rules against worklens, offers guarded `_bmad-output/` archive/retirement (requiring explicit confirmation and archive-tag/backup recoverability checks), and removes itself once confirmed finished.
 
 ## Roadmap
 

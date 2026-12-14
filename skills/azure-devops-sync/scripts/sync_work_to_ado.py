@@ -2534,8 +2534,8 @@ def sync(
     if metadata_written > 0 and not args.dry_run:
         print(
             f"Note: Updated local YAML frontmatter in {metadata_written} work file(s) with ADO metadata. "
-            "Commit these docs/work/ changes on your feature branch "
-            "(or directly on main if only non-code docs changed)."
+            "Commit these docs/work/ changes in the repository that owns docs/work/: on your outer feature branch "
+            "(or directly on main if only non-code docs changed), or on docs/work/'s current branch if it is a nested Git checkout."
         )
     return 1 if metadata_errors else 0
 

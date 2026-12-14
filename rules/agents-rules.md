@@ -10,4 +10,5 @@
   - Pushing feature branches is allowed. Always ask the user before opening a pull request to merge into a protected branch — and permission to open a PR is not permission to merge it.
   - Commit messages and PR titles/descriptions must carry no AI attribution (no `Co-Authored-By` trailer for a model or agent, no model/harness name, no "Generated with ..." line).
 - **Secrets:** Never commit a secret (PAT, password, token, client secret, or connection string with credentials).
+- **Toolchain:** Repos synced with `worklens-sync` have `git` and `uv` on `PATH`, with Python 3.12 available via `uv`; use `uv run --no-project --python 3.12 python -B ...` for ad-hoc Python tasks instead of assuming a system `python` binary (and avoid leaving `__pycache__`).
 - **Git worktrees:** On Windows, pass `git -c core.longpaths=true worktree add <path> <rev>` and set `git config core.longpaths true` inside the worktree. Run `worklens-sync` in new worktrees (except a nested `docs/work/`) when `worklens` is not tracked there.

@@ -80,17 +80,17 @@ docs/work/
 
 Each branch work item uses minimal 4-field frontmatter (`id`, `type`, `status`, `created`) and four sections: **Request**, **Definition of Done**, **What Was Done & Why**, and **Verification & Review**. Starting a backlog item moves (never copies) the file from `_backlog/` into the new branch folder. If `docs/work/` is its own nested Git checkout (e.g. an ignored clone or linked records worktree), work records are committed inside `docs/work/` on its current branch (never `git add -f` in the outer repo), and unpushed commits or missing upstream are reported without guessing a remote.
 
-## Measured Instruction Footprint (`v0.2.4`)
+## Measured Instruction Footprint (`v0.2.5`)
 
 | Surface | Files | Lines | Bytes (LF) | Est. Tokens |
 | --- | ---: | ---: | ---: | ---: |
-| Always-on (`rules/agents-rules.md`) | 1 | 13 | 2,340 | ~585 |
-| Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 128 | 19,329 | ~4,833 |
+| Always-on (`rules/agents-rules.md`) | 1 | 14 | 2,617 | ~655 |
+| Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 129 | 19,606 | ~4,902 |
 | Multi-slice batch add-on (`work-build/references/batch-mode.md`, loaded only for 2+ slices) | 1 | 31 | 4,900 | ~1,225 |
 | Built-in backlog add-on (`work-plan/references/backlog.md`, loaded only when backlog is used) | 1 | 54 | 5,927 | ~1,482 |
 | Nested `docs/work/` repo add-on (`work-plan/references/nested-work-repo.md`, loaded only when nested) | 1 | 25 | 4,840 | ~1,210 |
 | Per review lens subagent (isolated, 0 bytes in main session) | 1 | 20–27 | 2,009–3,157 | ~503–790 |
-| Entire core kit (`rules/` + `work-plan` / `work-build` / `work-review`) | 13 | 424 | 52,645 | ~13,162 |
+| Entire core kit (`rules/` + `work-plan` / `work-build` / `work-review`) | 13 | 425 | 52,922 | ~13,231 |
 
 ## Migrating From `bmad-template`
 

@@ -55,12 +55,12 @@ Works with harnesses that support `.agents/skills/`, `AGENTS.md`, and subagents 
 
 ## Work Record Layout (`docs/work/`)
 
-`docs/work/_backlog/` holds unstarted (`status: open`) and blocked-on-others (`status: waiting`) items with zero external tracker dependency (Azure DevOps / GitHub Issues are optional). Active and completed work lives in branch-scoped dated folders with a chronological timeline and zero parallel-worktree merge collisions:
+`docs/work/_backlog/` holds work with no branch yet (`status: open`) and blocked-on-others (`status: waiting`) items with zero external tracker dependency (Azure DevOps / GitHub Issues are optional). Planned, active, and completed branch work lives in branch-scoped dated folders with a chronological timeline and zero parallel-worktree merge collisions:
 
 ```text
 docs/work/
 ├── _backlog/
-│   ├── export-csv.md               # status: open (unstarted)
+│   ├── export-csv.md               # status: open (no branch yet)
 │   └── await-vendor-webhook.md     # status: waiting (follow-up after done work)
 ├── 2026-12-12-fix-invoice-rounding/
 │   └── 01-fix-invoice-rounding.md
@@ -70,18 +70,19 @@ docs/work/
     └── 02-calculation-api.md
 ```
 
-Each branch work item uses minimal 4-field frontmatter (`id`, `type`, `status`, `created`) and four sections: **Request**, **Definition of Done**, **What Was Done & Why**, and **Verification & Review**. Starting a backlog item moves (never copies) the file from `_backlog/` into the new branch folder. If `docs/work/` is git-ignored by the outer repo and is its own Git checkout, work records are committed inside `docs/work/` on its current branch (never `git add -f` in the outer repo).
+Each branch work item uses minimal 4-field frontmatter (`id`, `type`, `status`, `created`) and four sections: **Request**, **Definition of Done**, **What Was Done & Why**, and **Verification & Review**. Starting a backlog item moves (never copies) the file from `_backlog/` into the new branch folder. If `docs/work/` is its own nested Git checkout (e.g. an ignored clone or linked records worktree), work records are committed inside `docs/work/` on its current branch (never `git add -f` in the outer repo), and unpushed commits or missing upstream are reported without guessing a remote.
 
-## Measured Instruction Footprint (`v0.2.1`)
+## Measured Instruction Footprint (`v0.2.2`)
 
 | Surface | Files | Lines | Bytes | Est. Tokens |
 | --- | ---: | ---: | ---: | ---: |
-| Always-on (`rules/agents-rules.md`) | 1 | 13 | 2,287 | ~572 |
-| Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 129 | 19,996 | ~4,999 |
-| Multi-slice batch add-on (`work-build/references/batch-mode.md`, loaded only for 2+ slices) | 1 | 31 | 5,629 | ~1,408 |
-| Built-in backlog add-on (`work-plan/references/backlog.md`, loaded only when backlog is used) | 1 | 56 | 7,493 | ~1,874 |
+| Always-on (`rules/agents-rules.md`) | 1 | 13 | 2,353 | ~589 |
+| Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 128 | 19,457 | ~4,865 |
+| Multi-slice batch add-on (`work-build/references/batch-mode.md`, loaded only for 2+ slices) | 1 | 31 | 4,931 | ~1,233 |
+| Built-in backlog add-on (`work-plan/references/backlog.md`, loaded only when backlog is used) | 1 | 53 | 5,715 | ~1,429 |
+| Nested `docs/work/` repo add-on (`work-plan/references/nested-work-repo.md`, loaded only when nested) | 1 | 25 | 4,840 | ~1,210 |
 | Per review lens subagent (isolated, 0 bytes in main session) | 1 | 20–27 | 2,009–3,183 | ~503–796 |
-| Entire core kit (`rules/` + `work-plan` / `work-build` / `work-review`) | 12 | 403 | 50,707 | ~12,677 |
+| Entire core kit (`rules/` + `work-plan` / `work-build` / `work-review`) | 13 | 422 | 52,082 | ~13,021 |
 
 ## Migrating From `bmad-template`
 

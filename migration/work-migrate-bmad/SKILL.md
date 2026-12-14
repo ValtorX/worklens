@@ -47,14 +47,15 @@ Route each approved item by state:
 
 | State | Destination |
 | --- | --- |
-| Not started | `docs/work/_backlog/<slug>.md` (`status: open`), one file each |
+| Not started, part of work with an existing branch or dated folder | `docs/work/YYYY-MM-DD-<branch-slug>/NN-<slug>.md` (`status: planned`), numbered in build order with any closing or release item last |
+| Not started, no branch yet | `docs/work/_backlog/<slug>.md` (`status: open`), one file each |
 | In progress, with a branch | `docs/work/YYYY-MM-DD-<branch-slug>/NN-<slug>.md` (`status: planned`), holding only what remains |
 | Built, waiting on someone else | `docs/work/_backlog/<slug>.md` (`status: waiting`, with `Waiting on:` stating who/what it waits on and what to do after) |
 | Done or dropped | Stays in `_bmad-output/` (or archived Git history if `_bmad-output/` is retired in Step 6) |
 
 - Follow the work-record format (`work-plan`, putting known facts and `_bmad-output/` source links under `- **Clarified:**`) and backlog format (`.agents/skills/work-plan/references/backlog.md`, using `- **Known:**`).
-- Write migrated files in the current working tree without switching branches over uncommitted `worklens-sync` changes (if an in-progress branch already has its own commits, tell the user how to carry or cherry-pick the new dated folder onto that branch if needed).
-- Each migrated item must carry its goal, acceptance criteria, known facts, and the path/link to the original `_bmad-output/` record so it can be picked up without consulting the archive. Preserve `ado_work_item_id`, `ado_url`, and `ado_parent_id` in frontmatter if present. Omit secrets and personal data.
+- Write migrated files in the current working tree without switching branches over uncommitted `worklens-sync` changes (for any existing branch named by a dated folder, tell the user how to carry or cherry-pick the new dated folder onto that branch if needed).
+- Each migrated item must carry its goal, acceptance criteria, known facts, and the path/link to the original `_bmad-output/` record so it can be picked up without consulting the archive. Copy acceptance criteria from the source as written; if rewording is unavoidable, preserve the proof type (test, measurement, or manual check), its threshold, and any accepted exceptions recorded in the item, plan, or parent. Preserve `ado_work_item_id`, `ado_url`, and `ado_parent_id` in frontmatter if present. Omit secrets and personal data.
 - **Safe to run again:** Before creating a file, check existing `docs/work/_backlog/` and `docs/work/YYYY-MM-DD-*/` files (by slug, title, or source-record link) so re-runs never create duplicates. Output an old-item → new-location mapping.
 - Stage and commit migrated records only once Steps 4–6 are approved by the user (in Step 6.4 below, rather than making half-finished commits mid-migration).
 
@@ -72,6 +73,7 @@ Let the user decide on lists 2 and 3, then edit `AGENTS.md` outside the managed 
 
 1. **Pre-retirement verification:**
    - Confirm every approved open item from Step 1 has a destination in `docs/work/` or `docs/work/_backlog/`.
+   - Before offering to retire `_bmad-output/`, reread each migrated item side-by-side against its source (the item, its `*-plan.md`, and the parent's "Done when" and constraints) and fix any missing facts, changed proof types or thresholds, or dropped accepted exceptions.
    - Search outside `_bmad-output/` (`AGENTS.md`, `README.md`, scripts, CI/docs) for remaining references to `_bmad/`, removed `bmad-*` skills, or BMad scripts, and report anything left plus any linked worktrees whose `AGENTS.md` still needs manual attention.
    - If `docs/work/` is a nested Git checkout, verify it is **not** on a detached HEAD before retiring `_bmad-output/` or removing this helper (HALT and let the user check out a branch first so migrated records are not left uncommitted).
 2. **Proactively offer `_bmad-output/` retirement (default final step when `_bmad-output/` exists):**

@@ -313,8 +313,8 @@ def _parse_worktree_porcelain(output: str, *, nul_delimited: bool) -> list[Path]
     return roots
 
 
-def list_live_sibling_worktrees(target: Path) -> list[Path]:
-    """Return resolved live sibling worktree paths mapped to `target`'s repo-relative prefix."""
+def _list_live_worktree_roots(target: Path) -> list[Path]:
+    """Return resolved roots of all live (non-bare, non-prunable, existing) worktrees for `target`'s repo."""
     if not is_git_repo(target):
         return []
     result = run_git(target, "worktree", "list", "--porcelain", "-z")
@@ -324,10 +324,17 @@ def list_live_sibling_worktrees(target: Path) -> list[Path]:
         nul_delimited = False
     if not result or result.returncode != 0:
         return []
-
-    prefix = resolve_git_rel_prefix(target)
-    siblings: list[Path] = []
+    roots: list[Path] = []
     for wt_root in _parse_worktree_porcelain(result.stdout, nul_delimited=nul_delimited):
+        if not any(_same_path(existing, wt_root) for existing in roots):
+            roots.append(wt_root)
+    return roots
+
+
+def _map_roots_to_siblings(roots: list[Path], target: Path, prefix: str) -> list[Path]:
+    """Map worktree roots through `prefix`, excluding missing dirs, `target`, and duplicate paths."""
+    siblings: list[Path] = []
+    for wt_root in roots:
         sib_target = (wt_root / prefix) if prefix else wt_root
         if not sib_target.is_dir():
             continue
@@ -337,6 +344,14 @@ def list_live_sibling_worktrees(target: Path) -> list[Path]:
         if not any(_same_path(existing, resolved) for existing in siblings):
             siblings.append(resolved)
     return siblings
+
+
+def list_live_sibling_worktrees(target: Path) -> list[Path]:
+    """Return resolved live sibling worktree paths mapped to `target`'s repo-relative prefix."""
+    roots = _list_live_worktree_roots(target)
+    if not roots:
+        return []
+    return _map_roots_to_siblings(roots, target, resolve_git_rel_prefix(target))
 
 
 def _merge_exclude_entries(
@@ -419,9 +434,27 @@ def find_unsynced_sibling_worktrees(
     *,
     expect_agents_block: bool,
 ) -> list[tuple[Path, str]]:
-    """Return `(sibling_path, reason)` for live sibling worktrees missing managed skills or expected AGENTS.md block."""
+    """Return `(sibling_path, reason)` for live sibling worktrees missing managed skills or expected AGENTS.md block.
+
+    Skips linked worktrees mounted at `<root>/docs/work` of any live worktree (records-only checkouts).
+    """
+    roots = _list_live_worktree_roots(target)
+    if not roots:
+        return []
+    prefix = resolve_git_rel_prefix(target)
+    nested_docs_work = [root / "docs" / "work" for root in roots]
+    if prefix:
+        nested_docs_work.extend(root / prefix / "docs" / "work" for root in roots)
+
+    filtered_roots = [
+        wt_root
+        for wt_root in roots
+        if not any(_same_path(wt_root, docs_work) for docs_work in nested_docs_work)
+    ]
+    siblings = _map_roots_to_siblings(filtered_roots, target, prefix)
+
     unsynced: list[tuple[Path, str]] = []
-    for sib in list_live_sibling_worktrees(target):
+    for sib in siblings:
         sib_agents_dir = sib / ".agents"
         sib_skills_dir = sib_agents_dir / "skills"
         safe_skills_dir = (

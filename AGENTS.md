@@ -17,6 +17,7 @@ Operational rules for AI agents maintaining `ValtorX/worklens` (lean Definition-
 - Never commit or push code, script, test, build, or CI changes directly to protected branches (`main`, `master`, `develop`). Strictly non-code documentation/Markdown updates (`docs/`, `README.md`, `AGENTS.md`) may be committed and pushed directly on `main` (fall back to a feature branch if remote branch protection blocks it).
 - Pushing feature branches is allowed. Always ask the user before opening a pull request to merge into a protected branch — and permission to open a PR is not permission to merge it.
 - Commit messages and pull request titles/descriptions must carry no AI attribution (no `Co-Authored-By` trailer for a model or agent, no model/harness name, no "Generated with ..." line).
+- When addressing CodeRabbit (or other reviewer) findings on a pull request, reply directly to each addressed review thread citing the fix commit hash (no AI attribution) and resolve the thread once pushed.
 - Never commit a secret (PAT, password, token, client secret, or connection string with credentials).
 
 ## Verification commands

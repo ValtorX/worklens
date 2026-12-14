@@ -10,10 +10,18 @@ Lean, tool-agnostic Definition-of-Done workflow for AI coding agents — built a
 
 1. **Bootstrap once** from anywhere (adds `worklens-sync` to User `PATH` without touching your current directory):
 
-```powershell
-curl.exe -fsSLo "$env:TEMP\worklens-sync.cmd" https://github.com/ValtorX/worklens/releases/latest/download/worklens-sync.cmd
-if ($LASTEXITCODE -eq 0) { & "$env:TEMP\worklens-sync.cmd" }
-```
+   **Command Prompt (`cmd`):**
+
+   ```cmd
+   curl.exe -fsSLo "%TEMP%\worklens-sync.cmd" https://github.com/ValtorX/worklens/releases/latest/download/worklens-sync.cmd && "%TEMP%\worklens-sync.cmd"
+   ```
+
+   **PowerShell:**
+
+   ```powershell
+   curl.exe -fsSLo "$env:TEMP\worklens-sync.cmd" https://github.com/ValtorX/worklens/releases/latest/download/worklens-sync.cmd
+   if ($LASTEXITCODE -eq 0) { & "$env:TEMP\worklens-sync.cmd" }
+   ```
 
 2. **Open a new terminal**, `cd` into your project folder, and sync:
 

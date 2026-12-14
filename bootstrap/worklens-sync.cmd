@@ -304,7 +304,7 @@ if errorlevel 1 (
     exit /b 1
 )
 :origin_ready
-"%WL_GIT_EXE%" -C "%REPO_DIR%" -c core.longpaths=true fetch --prune --prune-tags --tags origin
+"%WL_GIT_EXE%" -C "%REPO_DIR%" -c core.longpaths=true fetch --force --prune --prune-tags --tags origin
 if errorlevel 1 (
     echo [worklens] ERROR: Failed to fetch updates from "%WORKLENS_REPO_URL%".
     echo [worklens] Re-run worklens-sync with --offline to use the cached copy.

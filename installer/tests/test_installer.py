@@ -1375,6 +1375,62 @@ class WorklensInstallerTests(unittest.TestCase):
             self.assertEqual(proc_main.returncode, 0, msg=proc_main.stdout + "\n" + proc_main.stderr)
             self.assertIn("<!-- worklens:start v0.3.0 -->", (target / "AGENTS.md").read_text(encoding="utf-8"))
 
+            # Rewriting upstream history (non-ff amend) and force-moving an already-cached tag succeeds via fetch --force
+            # and transitions both the cached repo checkout and target/AGENTS.md to the rewritten payload (v0.3.1).
+            _set_fixture_ver("0.3.1")
+            subprocess.run(
+                ["git", "-C", str(remote_src), "add", "manifest.toml"],
+                env=wl_install._clean_git_env(),
+                check=True,
+                capture_output=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(remote_src), "commit", "--amend", "-m", "rewritten 0.3.1"],
+                env=wl_install._clean_git_env(),
+                check=True,
+                capture_output=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(remote_src), "tag", "-f", "v0.2.0+build.5", "HEAD"],
+                env=wl_install._clean_git_env(),
+                check=True,
+                capture_output=True,
+            )
+            proc_retag = subprocess.run(
+                ["cmd.exe", "/c", str(shim_path), "install", str(target), "--ref", "v0.2.0+build.5", "--non-interactive", "--no-shim"],
+                capture_output=True,
+                text=True,
+                env=env_repo,
+                timeout=60,
+                check=False,
+            )
+            self.assertEqual(proc_retag.returncode, 0, msg=proc_retag.stdout + "\n" + proc_retag.stderr)
+            remote_head = subprocess.run(
+                ["git", "-C", str(remote_src), "rev-parse", "HEAD"],
+                env=wl_install._clean_git_env(),
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            cache_repo = Path(env["WORKLENS_CACHE_ROOT"]) / "repo"
+            cached_tag = subprocess.run(
+                ["git", "-C", str(cache_repo), "rev-parse", "v0.2.0+build.5"],
+                env=wl_install._clean_git_env(),
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            cached_head = subprocess.run(
+                ["git", "-C", str(cache_repo), "rev-parse", "HEAD"],
+                env=wl_install._clean_git_env(),
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            self.assertEqual(cached_tag, remote_head)
+            self.assertEqual(cached_head, remote_head)
+            self.assertIn("<!-- worklens:start v0.3.1 -->", (target / "AGENTS.md").read_text(encoding="utf-8"))
+
             # --offline with warm cache succeeds even with bogus remote URL; --offline with empty cache fails.
             proc_off = subprocess.run(
                 ["cmd.exe", "/c", str(shim_path), "install", str(target), "--offline", "--non-interactive", "--no-shim"],

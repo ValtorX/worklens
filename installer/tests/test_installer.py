@@ -1140,6 +1140,25 @@ class WorklensInstallerTests(unittest.TestCase):
                     self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "uninstall", str(wt_b)]), 0)
                 self.assertNotIn("worklens", exclude_path.read_text(encoding="utf-8"))
 
+                # 8b. If a nested docs/work worktree was already synced in local mode, uninstalling another sibling
+                #     still protects docs/work's shared exclude entries until docs/work itself is uninstalled.
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--local-rules", "agents", "--non-interactive", "--no-shim", str(wt_docs_work)]),
+                        0,
+                    )
+                    self.assertEqual(
+                        wl_install.main(["--template-root", str(WORKLENS_ROOT), "--mode", "local", "--local-rules", "none", "--non-interactive", "--no-shim", str(wt_a)]),
+                        0,
+                    )
+                    self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "uninstall", str(wt_a)]), 0)
+                ex_after_docs_guard = exclude_path.read_text(encoding="utf-8")
+                self.assertIn("/.agents/skills/work-build/", ex_after_docs_guard)
+                self.assertIn("/AGENTS.md", ex_after_docs_guard)
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "uninstall", str(wt_docs_work)]), 0)
+                self.assertNotIn("worklens", exclude_path.read_text(encoding="utf-8"))
+
                 # 9. Monorepo subdir prefix mapping across linked worktrees preserves [packages/app] exclude until last sibling uninstalls.
                 sub_main = wt_main / "packages" / "app"
                 sub_b = wt_b / "packages" / "app"

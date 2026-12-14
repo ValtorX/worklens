@@ -4,7 +4,7 @@
 [repo]
 name = "worklens"
 default_url = "https://github.com/ValtorX/worklens.git"
-version = "0.2.5"
+version = "0.3.0"
 schema_version = 1
 
 [toolchain]

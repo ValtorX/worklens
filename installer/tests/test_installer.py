@@ -594,13 +594,16 @@ class WorklensInstallerTests(unittest.TestCase):
             remove = wl_install._remove_path_safe
 
             def locked(path):
-                if path == legacy:
+                # The runner's TEMP may use a short Windows alias for the resolved target.
+                if path.samefile(legacy):
                     raise PermissionError("locked skill")
                 remove(path)
 
             with mock.patch.dict(os.environ, self._env(tmp)), mock.patch.object(wl_install, "_remove_path_safe", locked), \
-                    redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as lock_error:
                 self.assertEqual(wl_install.main(["--from-bmad", "--non-interactive", "--no-shim", str(stated)]), 1)
+            self.assertIn("locked skill", lock_error.getvalue())
+            self.assertTrue((stated / "_bmad" / ".bmad-template-state.json").is_file())
             (stated / ".agents" / "skills" / "bmad-build").mkdir(parents=True)
             (stated / ".agents" / "skills" / "bmad-build" / "SKILL.md").write_text("# Managed\n", encoding="utf-8")
             (stated / ".agents" / "skills" / "bmad-project-helper").mkdir(parents=True)

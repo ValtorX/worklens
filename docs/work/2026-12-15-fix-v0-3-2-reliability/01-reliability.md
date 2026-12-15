@@ -39,3 +39,7 @@ uv run --no-project --python 3.12 installer\maintain.py check
 ~~~
 
 Local self-sync and `uv run --no-project --python 3.12 installer/install.py doctor .` passed.
+
+### PR #13 verification follow-up
+
+Reproduced the migration test failure with a Windows 8.3 temporary path. Comparing directory identity now triggers the simulated lock even when the installer expands the alias. The test also checks the error message and restored inventory. The short-path reproduction, maintenance check and both suites (8 installer and 12 sync tests) passed locally.

@@ -1,7 +1,7 @@
 ---
 id: "01"
 type: chore
-status: planned
+status: done
 created: 2026-12-15
 ---
 
@@ -19,13 +19,23 @@ created: 2026-12-15
   - Referencing host-specific tool names.
 
 ## Definition of Done
-- [ ] `skills/work-plan/SKILL.md` **Confirm before writing** rule explicitly requires presenting the plan summary in normal conversation prose/Markdown (never inside an interactive question/prompt widget), while allowing an optional brief interactive approval prompt afterward containing only the confirmation question and options, using tool-neutral phrasing.
-- [ ] `manifest.toml` is bumped to `0.3.1`, `README.md` measured instruction footprint table is updated for `v0.3.1` (LF-normalized UTF-8 bytes), and local dogfood self-sync updates `.agents/` and `AGENTS.md` cleanly.
-- [ ] All three verification commands pass with zero errors:
+- [x] `skills/work-plan/SKILL.md` **Confirm before writing** rule explicitly requires presenting the plan summary in normal conversation prose/Markdown (never inside an interactive question/prompt widget), while allowing an optional brief interactive approval prompt afterward containing only the confirmation question and options, using tool-neutral phrasing.
+- [x] `manifest.toml` is bumped to `0.3.1`, `README.md` measured instruction footprint table is updated for `v0.3.1` (LF-normalized UTF-8 bytes), and local dogfood self-sync updates `.agents/` and `AGENTS.md` cleanly.
+- [x] All three verification commands pass with zero errors:
   - `uv run --no-project --python 3.12 installer\maintain.py check`
   - `uv run --no-project --python 3.12 -m unittest discover -s installer\tests -v`
   - `uv run --no-project --python 3.12 -m unittest discover -s skills\azure-devops-sync\scripts\tests -v`
 
 ## What Was Done & Why
+- Updated only the **Confirm before writing** bullet in `skills/work-plan/SKILL.md` (which `skills/work-plan/references/backlog.md` Start already delegates to), keeping always-on `rules/agents-rules.md` unchanged at 0 added tokens.
+- Used strictly tool-neutral wording ("normal conversation prose/Markdown — **never** inside an interactive question/prompt widget or confirmation box") while explicitly permitting an optional brief approval prompt afterward once the full summary is already in the conversation.
+- Bumped `manifest.toml` to `0.3.1`, re-measured `README.md` with LF-normalized UTF-8 bytes (`v0.3.1` core kit: 12 files / 422 lines / 62,886 LF bytes / ~15,722 est. tokens, +340 bytes), and synced `.agents/` and `AGENTS.md`.
 
 ## Verification & Review
+- **Tests:** Markdown/manifest-only change; 0 tests extended, 0 added, 0 removed, 0 older bugs found.
+- **`work-review`:** Ran all 3 always-on session-context-free read-only lenses (`correctness-adversarial`, `verification-tests`, `intent-simplicity`) in parallel against the uncommitted diff excluding `docs/work/` plus `git diff --check HEAD`; returned clean (0 findings, 0 patched, 0 dropped noise, 0 `decision_needed`; mutation-guard digest matched).
+- **Verification commands (with `PYTHONDONTWRITEBYTECODE=1`):**
+  - `uv run --no-project --python 3.12 installer\install.py --template-root . --mode local --local-rules agents --non-interactive --no-shim .` → synced `v0.3.1` cleanly (mode=local, local-rules=agents, 4 skills)
+  - `uv run --no-project --python 3.12 installer\maintain.py check` → PASSED (`v0.3.1`, 4 managed skills, migration helper `work-migrate-bmad`)
+  - `uv run --no-project --python 3.12 -m unittest discover -s installer\tests -v` → 8/8 OK
+  - `uv run --no-project --python 3.12 -m unittest discover -s skills\azure-devops-sync\scripts\tests -v` → 12/12 OK

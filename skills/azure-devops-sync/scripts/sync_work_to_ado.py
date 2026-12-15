@@ -41,6 +41,7 @@ import datetime
 import email.utils
 import hashlib
 import html
+import http.client
 import json
 import os
 import re
@@ -1305,6 +1306,8 @@ class AdoClient:
         url: str,
         payload: Any = None,
         content_type: str = "application/json",
+        *,
+        creating: bool = False,
     ) -> Any:
         body = json.dumps(payload).encode("utf-8") if payload is not None else None
         last_error: Exception | None = None
@@ -1329,6 +1332,14 @@ class AdoClient:
                         raise AdoError(
                             f"Azure DevOps rejected the {self._auth_method} credential (401/203). {hint}"
                         )
+                    if creating:
+                        try:
+                            result = json.loads(response.read().decode("utf-8"))
+                        except (UnicodeError, json.JSONDecodeError, http.client.HTTPException, OSError) as exc:
+                            raise AdoError("Create outcome unknown. Check the parent before retrying.") from exc
+                        if not isinstance(result, dict) or type(result.get("id")) is not int or result["id"] <= 0:
+                            raise AdoError("Create response lacks a valid ID. Check the parent before retrying.")
+                        return result
                     raw = response.read().decode("utf-8")
                     if not raw:
                         return {}
@@ -1339,6 +1350,8 @@ class AdoClient:
                             f"{method} {url} -> HTTP {status or 'unknown'} returned non-JSON response: {raw[:500]}"
                         ) from exc
             except urllib.error.HTTPError as exc:
+                if creating and exc.code >= 500:
+                    raise AdoError(f"Create outcome unknown (HTTP {exc.code}). Check the parent before retrying.") from None
                 detail = exc.read().decode("utf-8", errors="replace")
                 if exc.code == 401 or exc.code == 203:
                     if self._auth_method == "Entra":
@@ -1358,11 +1371,18 @@ class AdoClient:
                     continue
                 raise AdoError(f"{method} {url} -> HTTP {exc.code}: {detail[:2000]}") from None
             except urllib.error.URLError as exc:
+                if creating:
+                    raise AdoError(f"Create outcome unknown ({exc.reason}). Check the parent before retrying.") from None
                 if attempt < 4:
                     time.sleep(2**attempt)
                     last_error = AdoError(f"{method} {url} -> {exc.reason}")
                     continue
                 raise AdoError(f"{method} {url} -> {exc.reason}") from None
+
+            except (http.client.HTTPException, OSError) as exc:
+                if creating:
+                    raise AdoError("Create outcome unknown. Check the parent before retrying.") from exc
+                raise AdoError(f"{method} {url} -> {exc}") from exc
 
         raise last_error or AdoError(f"{method} {url} failed")
 
@@ -1409,7 +1429,7 @@ class AdoClient:
             f"{self._org_url}/{urllib.parse.quote(self._project, safe='')}/_apis/wit/workitems/"
             f"${urllib.parse.quote(work_item_type, safe='')}?{urllib.parse.urlencode(query)}"
         )
-        return self._request("POST", url, operations, content_type="application/json-patch+json")
+        return self._request("POST", url, operations, content_type="application/json-patch+json", creating=True)
 
     def update_work_item(
         self,
@@ -3142,6 +3162,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 pass
     args = build_parser().parse_args(argv)
 
+    if sum((args.discover, args.backfill_bmad_tags, args.list_paths)) > 1:
+        print("ERROR: --discover, --backfill-bmad-tags and --list-paths are mutually exclusive.", file=sys.stderr)
+        return 2
+    if args.offline and (args.backfill_bmad_tags or args.list_paths):
+        print("ERROR: --offline cannot be used with --backfill-bmad-tags or --list-paths.", file=sys.stderr)
+        return 2
     if args.offline and not args.dry_run:
         print("ERROR: --offline requires --dry-run.", file=sys.stderr)
         return 2

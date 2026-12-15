@@ -121,6 +121,14 @@ class WorklensInstallerTests(unittest.TestCase):
             _git_init(proj2)
             (proj2 / "AGENTS.md").write_text("# Tracked Rules\n", encoding="utf-8")
             _git_commit_all(proj2, "init")
+            tracked = proj2 / "AGENTS.md"
+            wl_install.upsert_agents_block(tracked, "Original", CURRENT_VERSION)
+            before = tracked.read_bytes()
+            with mock.patch.dict(os.environ, self._env(tmp)), mock.patch("sys.stdin.isatty", return_value=True), \
+                    mock.patch("builtins.input", return_value="n"), redirect_stderr(io.StringIO()):
+                self.assertEqual(wl_install.main(["--mode", "local", "--no-shim", str(proj2)]), 2)
+            self.assertFalse((proj2 / ".agents").exists())
+            self.assertEqual(tracked.read_bytes(), before)
             with mock.patch.dict(os.environ, self._env(tmp), clear=False):
                 with redirect_stdout(io.StringIO()):
                     rc2 = wl_install.main(
@@ -579,8 +587,20 @@ class WorklensInstallerTests(unittest.TestCase):
             (stated / "_bmad" / "custom").mkdir(parents=True)
             (stated / "_bmad" / "custom" / "config.toml").write_text('active_initiative = "x"\n', encoding="utf-8")
             (stated / "_bmad" / ".bmad-template-state.json").write_text(
-                json.dumps({"managed_skills": ["bmad-build"]}), encoding="utf-8"
+                json.dumps({"managed_skills": ["bmad-build", "legacy-build"]}), encoding="utf-8"
             )
+            legacy = stated / ".agents" / "skills" / "legacy-build"
+            legacy.mkdir(parents=True)
+            remove = wl_install._remove_path_safe
+
+            def locked(path):
+                if path == legacy:
+                    raise PermissionError("locked skill")
+                remove(path)
+
+            with mock.patch.dict(os.environ, self._env(tmp)), mock.patch.object(wl_install, "_remove_path_safe", locked), \
+                    redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(wl_install.main(["--from-bmad", "--non-interactive", "--no-shim", str(stated)]), 1)
             (stated / ".agents" / "skills" / "bmad-build").mkdir(parents=True)
             (stated / ".agents" / "skills" / "bmad-build" / "SKILL.md").write_text("# Managed\n", encoding="utf-8")
             (stated / ".agents" / "skills" / "bmad-project-helper").mkdir(parents=True)
@@ -591,6 +611,7 @@ class WorklensInstallerTests(unittest.TestCase):
                         wl_install.main(["--template-root", str(WORKLENS_ROOT), "--from-bmad", "--non-interactive", "--no-shim", str(stated)]),
                         0,
                     )
+                self.assertFalse(legacy.exists())
                 self.assertFalse((stated / ".agents" / "skills" / "bmad-build").exists())
                 self.assertTrue((stated / ".agents" / "skills" / "bmad-project-helper" / "SKILL.md").is_file())
                 reg_st1 = json.loads((tmp / ".worklens" / "registry.json").read_text(encoding="utf-8"))
@@ -840,6 +861,35 @@ class WorklensInstallerTests(unittest.TestCase):
                     )
                     self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "doctor", str(proj)]), 0)
                     self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "update-all", "--no-shim"]), 0)
+
+                registry = tmp / ".worklens" / "registry.json"
+                saved = registry.read_bytes()
+                invalid_entries = [json.dumps({"projects": {str(proj): value}}).encode()
+                                   for value in ([], {"mode": []})]
+                for invalid in (b'{', b'[]', b'{"projects":[]}', b'{"projects":{"":{}}}', *invalid_entries):
+                    with self.subTest(invalid=invalid), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                        registry.write_bytes(invalid)
+                        self.assertEqual(wl_install.main(["--no-shim", "--non-interactive", str(proj)]), 2)
+                        with mock.patch.object(wl_install, "install_shim") as shim:
+                            self.assertEqual(wl_install.main(["update-all"]), 2)
+                            shim.assert_not_called()
+                        self.assertEqual(wl_install.main(["uninstall", str(proj)]), 2)
+                        self.assertTrue((proj / ".agents" / "skills" / "work-plan" / "SKILL.md").is_file())
+                        self.assertTrue(wl_install.has_worklens_agents_block(proj / "AGENTS.md"))
+                        self.assertEqual(registry.read_bytes(), invalid)
+                registry.write_bytes(saved)
+                rules = proj / "AGENTS.md"
+                original = rules.read_bytes()
+                rules.unlink()
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(wl_install.main(["doctor", str(proj)]), 1)
+                    rules.write_bytes(original * 2)
+                    self.assertEqual(wl_install.main(["doctor", str(proj)]), 1)
+                    registry.unlink()
+                    rules.write_text("<!-- worklens:start v0.3.2 -->", encoding="utf-8")
+                    self.assertEqual(wl_install.main(["doctor", str(proj)]), 1)
+                    registry.write_bytes(saved)
+                rules.write_bytes(original)
 
                 # Removing a managed skill or leaving _bmad/ causes doctor to return 1.
                 shutil.rmtree(proj / ".agents" / "skills" / "work-plan")

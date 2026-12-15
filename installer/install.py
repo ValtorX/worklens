@@ -500,13 +500,21 @@ def is_installed_invocation(invoked_script: Path | None) -> bool:
 
 
 def load_json_file(path: Path) -> dict[str, Any]:
-    if not path.is_file():
-        return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError):
+    except FileNotFoundError:
         return {}
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Invalid registry {path}: {exc}") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("projects", {}), dict):
+        raise ValueError(f"Invalid registry structure in {path}")
+    for key, entry in data.get("projects", {}).items():
+        if not Path(key).is_absolute() or not isinstance(entry, dict):
+            raise ValueError(f"Invalid project entry in {path}")
+        # Migration checkpoints can precede the first completed installation.
+        if "mode" in entry and entry["mode"] not in ("committed", "local"):
+            raise ValueError(f"Invalid project mode in {path}")
+    return data
 
 
 def write_json_file(path: Path, data: dict[str, Any]) -> None:
@@ -1285,6 +1293,16 @@ def migrate_from_bmad(
                 pending_helper=needs_helper,
                 preserved_bmad_skills=preserved_skills,
             )
+
+        # Keep the inventory recoverable if a locked skill interrupts cleanup.
+        removed_skills: list[str] = []
+        for name in bmad_info["bmad_skills"]:
+            skill_path = _assert_child_within(target, skills_dir, name)
+            if skill_path.exists() or _is_link_or_junction(skill_path):
+                _remove_path_safe(skill_path)
+                removed_skills.append(name)
+        if removed_skills:
+            print(f"  [migrate] Removed {len(removed_skills)} BMad skill(s) (preserved unmanaged skills)")
     except BaseException:
         if quarantine_dir is not None and quarantine_dir.exists():
             if not bmad_dir.exists() and not _is_link_or_junction(bmad_dir):
@@ -1304,20 +1322,10 @@ def migrate_from_bmad(
                 )
         raise
 
-    # 3. Delete quarantined _bmad/ only after verified backup and checkpoint persisted
+    # 4. Delete quarantined _bmad/ only after verified backup and checkpoint persisted
     if quarantine_dir is not None and quarantine_dir.exists():
         _remove_path_safe(quarantine_dir)
         print("  [migrate] Removed _bmad/")
-
-    # 4. Remove BMad-managed skills; preserve unmanaged project skills
-    removed_skills: list[str] = []
-    for name in bmad_info["bmad_skills"]:
-        skill_path = _assert_child_within(target, skills_dir, name)
-        if skill_path.exists() or _is_link_or_junction(skill_path):
-            _remove_path_safe(skill_path)
-            removed_skills.append(name)
-    if removed_skills:
-        print(f"  [migrate] Removed {len(removed_skills)} BMad skill(s) (preserved unmanaged skills)")
 
     # 5. In AGENTS.md: strip bmad-template managed block and unwrap <!-- bmad:context --> markers
     if agents_path.is_file():
@@ -1460,6 +1468,10 @@ def resolve_install_mode(
 
     agents_tracked = is_git_repo(target) and is_git_tracked(target, "AGENTS.md")
     if agents_tracked and not args.non_interactive and sys.stdin.isatty():
+        if has_worklens_agents_block(target / "AGENTS.md"):
+            if not _prompt_yes_no("Update the tracked AGENTS.md worklens block? Declining cancels installation."):
+                raise ValueError("Installation cancelled. Use --local-rules none to explicitly remove the block.")
+            return mode, "agents"
         update_agents = _prompt_yes_no(
             "AGENTS.md is tracked in git. Update its managed worklens block in place?",
             default_yes=True,
@@ -1688,10 +1700,10 @@ def cmd_install(template_root: Path, target: Path, args: argparse.Namespace) -> 
 
 
 def cmd_update_all(template_root: Path, args: argparse.Namespace) -> int:
-    if not args.no_shim:
-        install_shim(template_root)
     registry_path = default_registry_path()
     registry = load_json_file(registry_path)
+    if not args.no_shim:
+        install_shim(template_root)
     projects = registry.get("projects")
     if not isinstance(projects, dict) or not projects:
         print("No registered worklens projects found.")
@@ -1760,14 +1772,25 @@ def cmd_doctor(template_root: Path, target: Path) -> int:
         issues.append("Leftover BMad artifacts detected (re-run worklens-sync --from-bmad to migrate)")
 
     warnings: list[str] = []
+    agents_path = target / "AGENTS.md"
+    has_block = False
+    if agents_path.is_file() and not _is_link_or_junction(agents_path):
+        try:
+            start, _ = _find_unique_marker_pair(
+                agents_path.read_text(encoding="utf-8-sig"), WORKLENS_START_RE, WORKLENS_END_RE, "worklens"
+            )
+            has_block = start is not None
+        except ValueError as exc:
+            issues.append(str(exc))
+    mode = reg.get("mode") if reg else None
+    expect_agents = has_block
+    if mode == "committed":
+        expect_agents = True
+    elif mode == "local" and reg.get("local_rules") in LOCAL_RULES_TARGETS:
+        expect_agents = reg["local_rules"] == "agents"
+    if expect_agents and not has_block:
+        issues.append("Missing or incomplete managed block in AGENTS.md")
     if is_git_repo(target):
-        reg_mode = reg.get("mode") if reg else None
-        if reg_mode == "committed":
-            expect_agents = True
-        elif reg_mode == "local" and reg.get("local_rules") in LOCAL_RULES_TARGETS:
-            expect_agents = reg.get("local_rules") == "agents"
-        else:
-            expect_agents = has_worklens_agents_block(target / "AGENTS.md")
         for sib_path, reason in find_unsynced_sibling_worktrees(
             target, skills, registry_path, expect_agents_block=expect_agents
         ):
@@ -1797,6 +1820,7 @@ def cmd_uninstall(template_root: Path, target: Path) -> int:
         return 2
 
     skills_dir = _assert_confined_path(target, ".agents", "skills")
+    load_json_file(registry_path)  # Validate before removing any files.
     removed: list[str] = []
     for name in [*skills, *retired_skills, migration_skill]:
         p = _assert_child_within(target, skills_dir, name)

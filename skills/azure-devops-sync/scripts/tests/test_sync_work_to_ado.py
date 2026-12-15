@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import http.client
 import io
 import json
 import os
@@ -251,6 +252,14 @@ class SyncWorkToAdoTests(unittest.TestCase):
             self.assertEqual(ado.detect_current_branch(root), "main")
 
     def test_discover_and_json_with_overview_and_bug_inference(self) -> None:
+        for flags in (["--discover", "--backfill-bmad-tags", "--parent-id", "1"],
+                      ["--offline", "--dry-run", "--list-paths"],
+                      ["--offline", "--dry-run", "--backfill-bmad-tags", "--parent-id", "1"],
+                      ["--discover", "--list-paths"], ["--list-paths", "--backfill-bmad-tags"]):
+            with self.subTest(flags=flags), mock.patch.object(ado, "_init_ado_client", return_value=None) as client, \
+                    redirect_stderr(io.StringIO()):
+                self.assertEqual(ado.main(flags), 2)
+                client.assert_not_called()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             store = root / "docs" / "work"
@@ -934,6 +943,29 @@ class SyncWorkToAdoTests(unittest.TestCase):
             with self.assertRaises(ado.AdoError) as ctx203:
                 client.get_work_item(123)
             self.assertIn("401/203", str(ctx203.exception))
+
+        for error in (urllib.error.HTTPError("https://example.org", 504, "timeout", {}, io.BytesIO()),
+                      urllib.error.URLError("connection lost")):
+            with self.subTest(error=error), mock.patch("urllib.request.urlopen", side_effect=error) as send, \
+                    mock.patch("time.sleep"), self.assertRaises(ado.AdoError):
+                client.create_work_item("Task", [])
+            self.assertEqual(send.call_count, 1)
+
+        broken_body = mock.Mock()
+        broken_body.read.side_effect = http.client.IncompleteRead(b"{")
+        gateway = urllib.error.HTTPError("https://example.org", 504, "timeout", {}, broken_body)
+        with mock.patch("urllib.request.urlopen", side_effect=gateway) as send:
+            with self.assertRaisesRegex(ado.AdoError, "Check the parent"):
+                client.create_work_item("Task", [])
+            self.assertEqual(send.call_count, 1)
+
+        truncated = _FakeResp(200, "")
+        truncated.read = mock.Mock(side_effect=http.client.IncompleteRead(b"{"))
+        for response in (truncated, _FakeResp(200, ""), _FakeResp(200, "{}"), _FakeResp(200, "{")):
+            with self.subTest(response=response), mock.patch("urllib.request.urlopen", return_value=response) as send:
+                with self.assertRaisesRegex(ado.AdoError, "Check the parent"):
+                    client.create_work_item("Task", [])
+                self.assertEqual(send.call_count, 1)
 
         seen_requests = []
         responses = [

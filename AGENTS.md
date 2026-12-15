@@ -30,7 +30,7 @@ uv run --no-project --python 3.12 -m unittest discover -s installer\tests -v
 uv run --no-project --python 3.12 -m unittest discover -s skills\azure-devops-sync\scripts\tests -v
 ```
 
-<!-- worklens:start v0.3.0 -->
+<!-- worklens:start v0.3.1 -->
 ## Shared Worklens & Engineering Standards
 
 - **Worklens updates:** Re-run `worklens-sync` to update shared skills and rules; never hand-edit inside `<!-- worklens:start ... -->` / `<!-- worklens:end -->`.

@@ -833,6 +833,158 @@ class WorklensInstallerTests(unittest.TestCase):
                     )
                 self.assertFalse((resumable / ".agents" / "skills" / "work-migrate-bmad").exists())
 
+    def test_post_pull_bmad_cleanup(self) -> None:
+        with tempfile.TemporaryDirectory() as root, mock.patch.dict(os.environ, self._env(Path(root))):
+            source, clone = Path(root) / "source", Path(root) / "clone"
+            source.mkdir()
+            _git_init(source)
+
+            def write(path, data="cache"):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(data, encoding="utf-8")
+
+            def run(*args, expected=0):
+                with redirect_stdout(io.StringIO()) as log:
+                    rc = wl_install.main(["--template-root", str(WORKLENS_ROOT), "--no-shim", *args, str(clone)])
+                self.assertEqual(rc, expected, log.getvalue())
+                return log.getvalue()
+
+            write(source / "_bmad/custom/.gitignore", "*.user.toml")
+            write(source / "_bmad/render/.gitignore", "*\n!.gitignore")
+            write(source / "_bmad-output/history.md")
+            write(source / ".gitignore", "*.pyc\nignored.md\n")
+            _git_commit_all(source, "legacy")
+            subprocess.run(["git", "clone", str(source), str(clone)], check=True,
+                           env=wl_install._clean_git_env(), capture_output=True)
+            runtime, output = clone / "_bmad", clone / "_bmad-output"
+            personal = runtime / "custom/me.user.toml"
+            helper = clone / ".agents/skills/work-migrate-bmad"
+            exclude = clone / ".git/info/exclude"
+            block = "# keep\n# >>> bmad-template\n/legacy\n# <<< bmad-template\n"
+            write(exclude, block)
+            write(personal, "preferences")
+            write(runtime / "render/cache")
+            write(output / "ops/__pycache__/x.pyc")
+            (output / "empty").mkdir()
+            shutil.rmtree(source / "_bmad")
+            shutil.rmtree(source / "_bmad-output")
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "--no-shim",
+                                                  "--non-interactive", "--mode", "committed", str(source)]), 0)
+            _git_commit_all(source, "migrate")
+            self.assertEqual(wl_install.run_git(clone, "pull", "--ff-only").returncode, 0)
+            self.assertIn("?? _bmad/", wl_install.run_git(clone, "status", "--short").stdout)
+            diagnosis = run("doctor", expected=1)
+            self.assertIn("Local BMad remnants", diagnosis)
+            self.assertIn("worklens-sync --from-bmad", diagnosis)
+            self.assertIn("--from-bmad", run("--non-interactive"))
+            run("--no-migrate-bmad")
+            with mock.patch.object(sys.stdin, "isatty", return_value=True), mock.patch("builtins.input", return_value="n"):
+                run()
+            self.assertTrue(personal.exists())
+            self.assertTrue(output.exists())
+            self.assertEqual(exclude.read_text(), block)
+            with mock.patch.object(wl_install, "backup_and_verify_bmad_custom", side_effect=OSError("backup failed")), redirect_stderr(io.StringIO()):
+                run("--from-bmad", expected=1)
+            self.assertTrue(personal.exists())
+            self.assertTrue(output.exists())
+            run("--from-bmad")
+            self.assertFalse(runtime.exists())
+            self.assertFalse(output.exists())
+            self.assertEqual(exclude.read_text().strip(), "# keep")
+            self.assertFalse(helper.exists())
+            self.assertEqual(next(wl_install.default_backups_root().rglob("me.user.toml")).read_text(), "preferences")
+            run("doctor")
+            run("--from-bmad")
+            self.assertFalse(helper.exists())
+
+            output.mkdir()
+            self.assertIn("Local BMad remnants", run("doctor", expected=1))
+            with mock.patch.object(sys.stdin, "isatty", return_value=True), mock.patch("builtins.input", return_value="y"):
+                run()
+            self.assertFalse(output.exists())
+            write(exclude, block)
+            sibling = Path(root) / "sibling"
+            self.assertEqual(wl_install.run_git(clone, "worktree", "add", "--detach", str(sibling), "HEAD~1").returncode, 0)
+            run("--from-bmad")
+            self.assertEqual(exclude.read_text(), block)
+            self.assertEqual(wl_install.run_git(clone, "worktree", "remove", str(sibling)).returncode, 0)
+            self.assertIn("Local BMad remnants", run("doctor", expected=1))
+            run("--from-bmad")
+            self.assertFalse(helper.exists())
+            output.mkdir()
+            def add_note(prompt):
+                write(output / "late.md")
+                return "y"
+
+            with mock.patch.object(sys.stdin, "isatty", return_value=True), mock.patch("builtins.input", add_note), redirect_stderr(io.StringIO()):
+                run(expected=2)
+            self.assertTrue((output / "late.md").exists())
+            (output / "late.md").unlink()
+            (output / "nested/.git").mkdir(parents=True)
+            run("--from-bmad")
+            self.assertTrue((output / "nested/.git").is_dir())
+            (output / "nested/.git").rmdir()
+            run("--from-bmad")
+            shutil.rmtree(helper)
+            (runtime / "render/.git").mkdir(parents=True)
+            with redirect_stderr(io.StringIO()):
+                run("--from-bmad", expected=2)
+            self.assertTrue((runtime / "render/.git").is_dir())
+            (runtime / "render/.git").rmdir()
+            write(runtime / "custom/project/config.toml", "project")
+            run("--from-bmad")
+            self.assertTrue(helper.exists())
+            shutil.rmtree(helper)
+            registry = wl_install.default_registry_path()
+            prior = wl_install.get_registered_project(registry, clone)["last_bmad_backup"]
+            write(personal, "new preferences")
+            run("--from-bmad")
+            self.assertTrue(helper.exists())
+            self.assertIn("Cleanup backup", run("doctor"))
+            self.assertEqual(wl_install.get_registered_project(registry, clone)["last_bmad_backup"], prior)
+            self.assertEqual((Path(prior) / "custom/project/config.toml").read_text(), "project")
+            write(runtime / "custom/policies/bar.md", "policy")
+            run("--from-bmad")
+            self.assertTrue(helper.exists())
+            self.assertEqual(next(wl_install.default_backups_root().rglob("bar.md")).read_text(), "policy")
+
+            for name in ("note.md", "__pycache__/ignored.md", "nested/.git"):
+                entry = output / name
+                write(entry)
+                run("--from-bmad")
+                self.assertTrue(entry.exists())
+                entry.unlink()
+            outside = Path(root) / "outside"
+            write(outside / "keep.pyc")
+            for link in (output / "link", output):
+                if link == output:
+                    shutil.rmtree(output)
+                if os.name == "nt":
+                    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(outside)], check=True, capture_output=True)
+                else:
+                    link.symlink_to(outside, target_is_directory=True)
+                run("--from-bmad")
+                self.assertTrue(wl_install._is_link_or_junction(link))
+                self.assertTrue((outside / "keep.pyc").exists())
+                wl_install._remove_path_safe(link)
+            write(output / "tracked.pyc")
+            self.assertEqual(wl_install.run_git(clone, "add", "-f", "_bmad-output/tracked.pyc").returncode, 0)
+            run("--from-bmad")
+            self.assertTrue((output / "tracked.pyc").exists())
+            write(runtime / "unexpected.md")
+            with redirect_stderr(io.StringIO()):
+                run("--from-bmad", expected=2)
+            self.assertTrue((runtime / "unexpected.md").exists())
+
+            standalone = Path(root) / "standalone"
+            write(standalone / "AGENTS.md", (clone / "AGENTS.md").read_text())
+            write(standalone / "_bmad-output/x.pyc")
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "--no-shim",
+                    "--no-migrate-bmad", "--mode", "committed", "--non-interactive", str(standalone)]), 0)
+            self.assertTrue((standalone / "_bmad-output/x.pyc").exists())
+
     def test_doctor_update_all_and_uninstall(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_str:
             tmp = Path(tmp_str)

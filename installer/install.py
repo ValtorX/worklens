@@ -1141,6 +1141,20 @@ def _remove_disposable_output(target: Path, original: dict[Path, tuple[int, ...]
     print("  [cleanup] Removed disposable _bmad-output/")
 
 
+def _sibling_needs_bmad_exclude(target: Path) -> bool:
+    # A runtime can be temporarily renamed during backup or left quarantined for recovery.
+    return any(
+        (sibling / "_bmad").is_dir() or any(sibling.glob("._bmad.migrating-*"))
+        for sibling in list_live_sibling_worktrees(target)
+    )
+
+
+RETAINED_OUTPUT_GUIDANCE = (
+    "Untracked _bmad-output/ needs review. Run worklens-sync --from-bmad to install the migration helper. "
+    "The installer will leave this content intact."
+)
+
+
 def detect_bmad_presence(target: Path, *, preserved_skills: set[str] | None = None) -> dict[str, Any]:
     """Scan target repository for BMad runtime artifacts without modifying anything."""
     bmad_dir = target / "_bmad"
@@ -1188,22 +1202,22 @@ def detect_bmad_presence(target: Path, *, preserved_skills: set[str] | None = No
         has_bmad_context = bool(BMAD_CONTEXT_START_RE.search(text))
 
     exclude_path = resolve_git_exclude_path(target)
-    has_bmad_exclude = False
+    exclude_snapshot = None
     if exclude_path and exclude_path.is_file():
-        has_bmad_exclude = BMAD_EXCLUDE_START_PREFIX in exclude_path.read_text(encoding="utf-8-sig")
+        exclude_snapshot = _read_text_preserve_format(exclude_path)
+    has_bmad_exclude = exclude_snapshot is not None and BMAD_EXCLUDE_START_PREFIX in exclude_snapshot[0]
 
     has_legacy_instructions = (target / BMAD_LEGACY_INSTRUCTIONS).is_file()
 
     # Linked worktrees share info/exclude. Leave the block to the last runtime owner.
-    shared_exclude = has_bmad_exclude and any(
-        (sibling / "_bmad").is_dir() for sibling in list_live_sibling_worktrees(target)
-    )
+    shared_exclude = has_bmad_exclude and _sibling_needs_bmad_exclude(target)
     if shared_exclude:
         has_bmad_exclude = False
 
     disposable = None
     local_cleanup = False
     local_runtime = False
+    retained_output = False
     if (
         (bmad_dir.is_dir() or has_output or has_bmad_exclude)
         and not (bmad_state_error or state_managed is not None or bmad_skills or has_bmad_agents
@@ -1214,6 +1228,7 @@ def detect_bmad_presence(target: Path, *, preserved_skills: set[str] | None = No
         if _untracked_bmad_trees(target):
             disposable = _disposable_output(target) if has_output else None
             local_cleanup = bool(disposable) or bmad_dir.is_dir() or has_bmad_exclude
+            retained_output = has_output and not local_cleanup
         elif bmad_dir.is_dir():
             # Tracked output requires migration handling, but the runtime can still be local.
             local_runtime = _untracked_bmad_trees(target, runtime_only=True)
@@ -1237,6 +1252,8 @@ def detect_bmad_presence(target: Path, *, preserved_skills: set[str] | None = No
         "local_cleanup": local_cleanup,
         "local_runtime": local_runtime,
         "shared_exclude": shared_exclude,
+        "exclude_snapshot": exclude_snapshot,
+        "retained_output": retained_output,
         "disposable_output": disposable,
         "output_needs_helper": has_output and disposable is None,
         "bmad_output_nested_git": bmad_output_nested_git,
@@ -1343,7 +1360,7 @@ def migrate_from_bmad(
         )
 
     exclude_path = resolve_git_exclude_path(target)
-    if exclude_path and exclude_path.is_file():
+    if bmad_info["has_bmad_exclude"] and exclude_path and exclude_path.is_file():
         ex_lf_pre, _, _ = _read_text_preserve_format(exclude_path)
         _remove_exclude_block(ex_lf_pre, BMAD_EXCLUDE_START_PREFIX, BMAD_EXCLUDE_END_MARKER)
 
@@ -1484,10 +1501,13 @@ def migrate_from_bmad(
                 agents_path.unlink()
 
     # 6. Clean `# >>> bmad-template` in `.git/info/exclude`
-    if exclude_path and exclude_path.is_file() and not bmad_info["shared_exclude"]:
+    if bmad_info["has_bmad_exclude"] and exclude_path and exclude_path.is_file():
+        shared_now = _sibling_needs_bmad_exclude(target)
         ex_lf, ex_bom, ex_eol = _read_text_preserve_format(exclude_path)
         cleaned_ex, removed_ex = _remove_exclude_block(ex_lf, BMAD_EXCLUDE_START_PREFIX, BMAD_EXCLUDE_END_MARKER)
-        if removed_ex:
+        if shared_now or (ex_lf, ex_bom, ex_eol) != bmad_info["exclude_snapshot"]:
+            print("  [migrate] Kept BMad exclude block because ownership or file contents changed.")
+        elif removed_ex:
             _write_text_preserve_format(exclude_path, cleaned_ex, ex_bom, ex_eol)
             print("  [migrate] Cleaned # >>> bmad-template block from .git/info/exclude")
             if (target / ".claude").exists():
@@ -1661,6 +1681,8 @@ def cmd_install(template_root: Path, target: Path, args: argparse.Namespace) -> 
     bmad_info = detect_bmad_presence(target, preserved_skills=_preserved_bmad_skills_from_reg(prior_reg_pre))
     if bmad_info["shared_exclude"]:
         print("Keeping shared BMad exclude block while another worktree has _bmad/.")
+    if bmad_info["retained_output"] and not args.from_bmad and not (target / ".agents" / "skills" / migration_skill).is_dir():
+        print(RETAINED_OUTPUT_GUIDANCE)
     if bmad_info["detected"] and not args.no_migrate_bmad:
         found_items: list[str] = []
         if bmad_info["has_bmad_dir"]:
@@ -1921,6 +1943,8 @@ def cmd_doctor(template_root: Path, target: Path) -> int:
     bmad_info = detect_bmad_presence(target, preserved_skills=_preserved_bmad_skills_from_reg(reg))
     if bmad_info.get("bmad_state_error"):
         issues.append(str(bmad_info["bmad_state_error"]))
+    elif bmad_info["retained_output"] and not (skills_dir / migration_skill).is_dir():
+        issues.append(RETAINED_OUTPUT_GUIDANCE)
     elif bmad_info["local_cleanup"]:
         issues.append("Local BMad remnants after migration. Run worklens-sync and accept cleanup "
                       "or run worklens-sync --from-bmad.")

@@ -900,9 +900,15 @@ class WorklensInstallerTests(unittest.TestCase):
 
             output.mkdir()
             self.assertIn("Local BMad remnants", run("doctor", expected=1))
-            with mock.patch.object(sys.stdin, "isatty", return_value=True), mock.patch("builtins.input", return_value="y"):
+            def add_exclude(prompt):
+                write(exclude, block)
+                return "y"
+
+            with mock.patch.object(sys.stdin, "isatty", return_value=True), mock.patch("builtins.input", add_exclude):
                 run()
             self.assertFalse(output.exists())
+            with self.subTest("new block outside consent"):
+                self.assertEqual(exclude.read_text(), block)
             write(exclude, block)
             sibling = Path(root) / "sibling"
             self.assertEqual(wl_install.run_git(clone, "worktree", "add", "--detach", str(sibling), "HEAD~1").returncode, 0)
@@ -910,6 +916,19 @@ class WorklensInstallerTests(unittest.TestCase):
             self.assertEqual(exclude.read_text(), block)
             self.assertEqual(wl_install.run_git(clone, "worktree", "remove", str(sibling)).returncode, 0)
             self.assertIn("Local BMad remnants", run("doctor", expected=1))
+            self.assertEqual(wl_install.run_git(clone, "worktree", "add", "--detach", str(sibling), "HEAD").returncode, 0)
+            recovery = sibling / "._bmad.migrating-42"
+
+            def start_recovery(prompt):
+                recovery.mkdir()
+                return "y"
+
+            with mock.patch.object(sys.stdin, "isatty", return_value=True), mock.patch("builtins.input", start_recovery):
+                run()
+            with self.subTest("recovering sibling"):
+                self.assertEqual(exclude.read_text(), block)
+            recovery.rmdir()
+            self.assertEqual(wl_install.run_git(clone, "worktree", "remove", str(sibling)).returncode, 0)
             run("--from-bmad")
             self.assertFalse(helper.exists())
             output.mkdir()
@@ -920,6 +939,9 @@ class WorklensInstallerTests(unittest.TestCase):
             with mock.patch.object(sys.stdin, "isatty", return_value=True), mock.patch("builtins.input", add_note), redirect_stderr(io.StringIO()):
                 run(expected=2)
             self.assertTrue((output / "late.md").exists())
+            with self.subTest("retained output after interrupted cleanup"):
+                self.assertIn("_bmad-output/", run("doctor", expected=1))
+                self.assertIn("--from-bmad", run("--non-interactive"))
             (output / "late.md").unlink()
             (output / "nested/.git").mkdir(parents=True)
             run("--from-bmad")

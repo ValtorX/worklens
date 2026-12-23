@@ -98,7 +98,7 @@ When building multiple items together, `work-build` checks the plan for human ga
 
 For reversible choices within scope, including API or schema decisions, the batch implements its recommendation. The closing report lists numbered decisions, tradeoffs and alternatives. Reply with the numbers and desired changes to get reviewed, tested follow-up commits. Already merged work needs a corrective PR with a fresh approval, which again covers the whole sequence.
 
-## Measured Instruction Footprint (`v0.5.0`)
+## Measured Instruction Footprint (`v0.6.0`)
 
 | Surface | Files | Lines | Bytes (LF) | Est. Tokens |
 | --- | ---: | ---: | ---: | ---: |

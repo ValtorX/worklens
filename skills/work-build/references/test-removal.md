@@ -25,7 +25,7 @@ Never halt, hand off, review, or commit with a break in place.
 
 ## Leftover break
 
-If changed code still carries a `WORKLENS-BREAK-CHECK` marker, an earlier break check was interrupted. Reverse that edit using the copy named in the marker, confirm the file matches the copy, and run the high-level test. If the copy is missing, HALT and report the file and line; never reconstruct the guard by guesswork.
+If changed code still carries a `WORKLENS-BREAK-CHECK: <copy path>` comment (not prose about the marker), an earlier break check was interrupted. Reverse that edit using the copy named in the marker, confirm the file matches the copy, and run the high-level test. If the copy is missing, HALT and report the file and line; never reconstruct the guard by guesswork.
 
 ## Record
 

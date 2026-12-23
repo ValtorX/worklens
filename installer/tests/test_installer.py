@@ -928,6 +928,18 @@ class WorklensInstallerTests(unittest.TestCase):
             with self.subTest("recovering sibling"):
                 self.assertEqual(exclude.read_text(), block)
             recovery.rmdir()
+            self.assertEqual(wl_install.run_git(clone, "worktree", "lock", str(sibling)).returncode, 0)
+            unplugged = Path(root) / "unplugged"
+            sibling.rename(unplugged)
+            run("--from-bmad")
+            with self.subTest("offline locked sibling"):
+                self.assertEqual(exclude.read_text(), block)
+            unplugged.rename(sibling)
+            self.assertEqual(wl_install.run_git(clone, "worktree", "unlock", str(sibling)).returncode, 0)
+            run("--from-bmad")
+            with self.subTest("sibling back online"):
+                self.assertEqual(exclude.read_text().strip(), "# keep")
+            write(exclude, block)
             self.assertEqual(wl_install.run_git(clone, "worktree", "remove", str(sibling)).returncode, 0)
             run("--from-bmad")
             self.assertFalse(helper.exists())
@@ -1095,7 +1107,7 @@ class WorklensInstallerTests(unittest.TestCase):
                 self.assertFalse((clean / "AGENTS.md").exists())
                 self.assertFalse((clean / ".agents").exists())
 
-                # update-all resilience: one missing dir + one downgrade-blocked repo + one healthy repo returns 1 while updating healthy repo.
+                # update-all resilience: one missing dir + one empty folder left by an unmounted drive + one downgrade-blocked repo + one healthy repo returns 1 while updating healthy repo.
                 healthy = tmp / "healthy"
                 blocked = tmp / "blocked"
                 healthy.mkdir()
@@ -1111,12 +1123,16 @@ class WorklensInstallerTests(unittest.TestCase):
                 )
                 reg_path = tmp / ".worklens" / "registry.json"
                 reg_data = json.loads(reg_path.read_text(encoding="utf-8"))
-                reg_data["projects"][str(tmp / "deleted-repo")] = {"mode": "committed"}
+                unmounted = tmp / "unmounted"
+                unmounted.mkdir()
+                for absent in (tmp / "deleted-repo", unmounted):
+                    reg_data["projects"][str(absent)] = {"mode": "committed"}
                 reg_path.write_text(json.dumps(reg_data), encoding="utf-8")
                 shutil.rmtree(healthy / ".agents" / "skills" / "work-plan")
                 with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                     rc_ua = wl_install.main(["--template-root", str(WORKLENS_ROOT), "update-all", "--no-shim"])
                 self.assertEqual(rc_ua, 1)
+                self.assertEqual(list(unmounted.iterdir()), [])
                 self.assertTrue((healthy / ".agents" / "skills" / "work-plan" / "SKILL.md").is_file())
 
             self.assertFalse((proj / ".agents" / "skills" / "work-build").exists())
@@ -1403,6 +1419,79 @@ class WorklensInstallerTests(unittest.TestCase):
                 with redirect_stdout(io.StringIO()):
                     self.assertEqual(wl_install.main(["--template-root", str(WORKLENS_ROOT), "uninstall", str(sub_b)]), 0)
                 self.assertNotIn("/packages/app/", exclude_path.read_text(encoding="utf-8"))
+
+                # 9b. A locked worktree whose files are offline (e.g. an unplugged drive) keeps the shared entries that
+                #     exist while siblings change, and is never reported as needing a sync it cannot run.
+                def quiet(*args: str) -> str:
+                    with redirect_stdout(io.StringIO()) as log:
+                        rc = wl_install.main(["--template-root", str(WORKLENS_ROOT), *args])
+                    self.assertEqual(rc, 0, log.getvalue())
+                    return log.getvalue()
+
+                def excluded() -> str:
+                    return exclude_path.read_text(encoding="utf-8")
+
+                local = ["--mode", "local", "--non-interactive", "--no-shim", "--local-rules"]
+                skill_entry, helper_entry = "/.agents/skills/work-build/", "/.agents/skills/work-migrate-bmad/"
+                registry = tmp / ".worklens" / "registry.json"
+                offline_b = tmp / "wt-b-unplugged"
+                helper_b = wt_b / ".agents" / "skills" / "work-migrate-bmad"
+                helper_b.mkdir(parents=True)
+                (helper_b / "SKILL.md").write_text("# Helper\n", encoding="utf-8")
+                quiet(*local, "none", str(wt_a))
+                quiet(*local, "agents", str(wt_b))
+                self.assertEqual(wl_install.run_git(wt_main, "worktree", "lock", "--reason", "usb", str(wt_b)).returncode, 0)
+                wt_b.rename(offline_b)
+                self.assertNotIn("wt-b", quiet(*local, "none", str(wt_a)))
+                self.assertNotIn("wt-b", quiet("doctor", str(wt_a)))
+                # Even without a registry entry, what the offline worktree needs is unknown, so nothing is dropped.
+                registry.unlink()
+                self.assertIn(str(wt_b.resolve()), quiet("uninstall", str(wt_a)))
+                for entry in (skill_entry, helper_entry, "/AGENTS.md"):
+                    self.assertIn(entry, excluded())
+
+                # Back online, siblings are inspected again: a removed helper and a tracked AGENTS.md need no entry.
+                offline_b.rename(wt_b)
+                shutil.rmtree(helper_b)
+                self.assertEqual(wl_install.run_git(wt_b, "add", "-f", "AGENTS.md").returncode, 0)
+                quiet(*local, "agents", str(wt_b))
+                quiet(*local, "none", str(wt_a))
+                self.assertIn(skill_entry, excluded())
+                self.assertNotIn(helper_entry, excluded())
+                self.assertNotIn("/AGENTS.md", excluded())
+                # Offline again, entries that were not there are not added.
+                wt_b.rename(offline_b)
+                quiet(*local, "none", str(wt_a))
+                self.assertNotIn(helper_entry, excluded())
+                self.assertNotIn("/AGENTS.md", excluded())
+
+                # An unmounted drive can leave an empty folder. local-rules=none never holds on to a sibling's AGENTS.md.
+                offline_b.rename(wt_b)
+                quiet(*local, "none", str(wt_b))
+                quiet(*local, "agents", str(wt_a))
+                self.assertIn("/AGENTS.md", excluded())
+                wt_b.rename(offline_b)
+                wt_b.mkdir()
+                self.assertNotIn("wt-b", quiet("doctor", str(wt_a)))
+                quiet("uninstall", str(wt_a))
+                self.assertIn(skill_entry, excluded())
+                self.assertNotIn("/AGENTS.md", excluded())
+                wt_b.rmdir()
+
+                # Committed mode needs no shared entries, online or offline.
+                offline_b.rename(wt_b)
+                quiet(*local, "none", str(wt_a))
+                quiet("--mode", "committed", "--non-interactive", "--no-shim", str(wt_b))
+                wt_b.rename(offline_b)
+                quiet("uninstall", str(wt_a))
+                self.assertNotIn("worklens", excluded())
+
+                # Unlocked and missing means deleted: Git calls it prunable and nothing is kept for it.
+                quiet(*local, "none", str(wt_a))
+                self.assertEqual(wl_install.run_git(wt_main, "worktree", "unlock", str(wt_b)).returncode, 0)
+                registry.unlink()
+                quiet("uninstall", str(wt_a))
+                self.assertNotIn("worklens", excluded())
 
                 # 10. Committed-only repo with no existing exclude block never creates a worklens exclude block
                 #     on committed install or uninstall, and tolerates non-UTF-8 AGENTS.md in a sibling worktree.

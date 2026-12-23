@@ -279,23 +279,32 @@ def _format_sync_cmd(path: Path) -> str:
     return f"worklens-sync {_quote_shell_path(path)}"
 
 
-def _parse_worktree_porcelain(output: str, *, nul_delimited: bool) -> list[Path]:
-    """Extract live (non-bare, non-prunable, existing) worktree roots from `git worktree list --porcelain`."""
-    tokens = output.split("\0") if nul_delimited else output.splitlines()
-    roots: list[Path] = []
+def _parse_worktree_porcelain(output: str, *, nul_delimited: bool) -> tuple[list[Path], list[Path]]:
+    """Return `(live, offline)` non-bare, non-prunable worktree roots from `git worktree list --porcelain`.
+
+    Offline means locked with unavailable files, e.g. on an unplugged drive. An unmounted drive can leave
+    an empty folder behind, so a missing `.git` decides it.
+    """
+    tokens = output.split("\0") if nul_delimited else output.split("\n")
+    live: list[Path] = []
+    offline: list[Path] = []
     cur_path: str | None = None
     is_bare = False
     is_prunable = False
+    is_locked = False
 
     def _flush() -> None:
-        nonlocal cur_path, is_bare, is_prunable
+        nonlocal cur_path, is_bare, is_prunable, is_locked
         if cur_path and not is_bare and not is_prunable:
             wt = Path(cur_path)
-            if wt.is_dir():
-                roots.append(wt.resolve())
+            if is_locked and not os.path.exists(wt / ".git"):
+                offline.append(wt.resolve())
+            elif wt.is_dir():
+                live.append(wt.resolve())
         cur_path = None
         is_bare = False
         is_prunable = False
+        is_locked = False
 
     for token in tokens:
         line = token if nul_delimited else token.rstrip("\r")
@@ -310,26 +319,29 @@ def _parse_worktree_porcelain(output: str, *, nul_delimited: bool) -> list[Path]
             is_bare = True
         elif line == "prunable" or line.startswith("prunable "):
             is_prunable = True
+        elif line == "locked" or line.startswith("locked "):
+            is_locked = True
     _flush()
-    return roots
+    return live, offline
 
 
-def _list_live_worktree_roots(target: Path) -> list[Path]:
-    """Return resolved roots of all live (non-bare, non-prunable, existing) worktrees for `target`'s repo."""
+def _list_worktree_roots(target: Path) -> tuple[list[Path], list[Path]]:
+    """Return resolved `(live, offline)` worktree roots for `target`'s repo."""
     if not is_git_repo(target):
-        return []
+        return [], []
     result = run_git(target, "worktree", "list", "--porcelain", "-z")
     nul_delimited = True
     if not result or result.returncode != 0:
         result = run_git(target, "worktree", "list", "--porcelain")
         nul_delimited = False
     if not result or result.returncode != 0:
-        return []
+        return [], []
+    live, offline = _parse_worktree_porcelain(result.stdout, nul_delimited=nul_delimited)
     roots: list[Path] = []
-    for wt_root in _parse_worktree_porcelain(result.stdout, nul_delimited=nul_delimited):
+    for wt_root in live:
         if not any(_same_path(existing, wt_root) for existing in roots):
             roots.append(wt_root)
-    return roots
+    return roots, offline
 
 
 def _map_roots_to_siblings(roots: list[Path], target: Path, prefix: str) -> list[Path]:
@@ -347,12 +359,22 @@ def _map_roots_to_siblings(roots: list[Path], target: Path, prefix: str) -> list
     return siblings
 
 
+def list_sibling_worktrees(target: Path) -> tuple[list[Path], list[Path]]:
+    """Return `(live, offline)` sibling worktree paths mapped to `target`'s repo-relative prefix."""
+    live, offline = _list_worktree_roots(target)
+    if not live and not offline:
+        return [], []
+    prefix = resolve_git_rel_prefix(target)
+    return _map_roots_to_siblings(live, target, prefix), [root / prefix if prefix else root for root in offline]
+
+
 def list_live_sibling_worktrees(target: Path) -> list[Path]:
     """Return resolved live sibling worktree paths mapped to `target`'s repo-relative prefix."""
-    roots = _list_live_worktree_roots(target)
-    if not roots:
-        return []
-    return _map_roots_to_siblings(roots, target, resolve_git_rel_prefix(target))
+    return list_sibling_worktrees(target)[0]
+
+
+def _canonical_exclude_entries(skills: list[str], migration_skill: str) -> list[str]:
+    return [*[f".agents/skills/{s}/" for s in skills], f".agents/skills/{migration_skill}/", "AGENTS.md"]
 
 
 def _merge_exclude_entries(
@@ -361,7 +383,7 @@ def _merge_exclude_entries(
     """Combine exclude entries in deterministic canonical order."""
     combined = set(own) | set(sibling)
     ordered: list[str] = []
-    for candidate in [*[f".agents/skills/{s}/" for s in skills], f".agents/skills/{migration_skill}/", "AGENTS.md"]:
+    for candidate in _canonical_exclude_entries(skills, migration_skill):
         if candidate in combined:
             ordered.append(candidate)
             combined.remove(candidate)
@@ -377,10 +399,14 @@ def _sibling_needed_exclude_entries(
     *,
     include_unregistered_disk: bool = True,
 ) -> tuple[list[str], list[Path]]:
-    """Inspect live sibling worktrees and return `(exclude_entries, siblings_needing_excludes)`."""
+    """Return `(exclude_entries, siblings_needing_excludes)` for sibling worktrees.
+
+    Offline locked siblings cannot be inspected, so they keep the entries already present and never add any.
+    """
     needed: set[str] = set()
     needing_siblings: list[Path] = []
-    for sib in list_live_sibling_worktrees(target):
+    live, offline = list_sibling_worktrees(target)
+    for sib in live:
         sib_reg = get_registered_project(registry_path, sib)
         sib_mode = str(sib_reg.get("mode")) if (sib_reg and sib_reg.get("mode") in {"committed", "local"}) else None
         if sib_mode == "committed":
@@ -425,6 +451,18 @@ def _sibling_needed_exclude_entries(
             needed.update(sib_entries)
             needing_siblings.append(sib)
 
+    present = _present_exclude_entries(target, _canonical_exclude_entries(skills, migration_skill)) if offline else set()
+    for sib in offline:
+        sib_reg = get_registered_project(registry_path, sib) or {}
+        if sib_reg.get("mode") == "committed":
+            continue
+        kept = set(present)
+        if sib_reg.get("mode") == "local" and sib_reg.get("local_rules") == "none":
+            kept.discard("AGENTS.md")
+        if kept:
+            needed.update(kept)
+            needing_siblings.append(sib)
+
     return _merge_exclude_entries([], list(needed), skills, migration_skill), needing_siblings
 
 
@@ -439,7 +477,7 @@ def find_unsynced_sibling_worktrees(
 
     Skips linked worktrees mounted at `<root>/docs/work` of any live worktree (records-only checkouts).
     """
-    roots = _list_live_worktree_roots(target)
+    roots, _ = _list_worktree_roots(target)
     if not roots:
         return []
     prefix = resolve_git_rel_prefix(target)
@@ -978,6 +1016,30 @@ def has_worklens_exclude_block(target: Path) -> bool:
     return start_marker in lines and end_marker in lines
 
 
+def _scope_exclude_entries(target: Path, entries: list[str]) -> list[str]:
+    """Return `entries` as anchored, escaped exclude lines below `target`'s repo-relative prefix."""
+    prefix = resolve_git_rel_prefix(target)
+    base = f"/{_escape_gitignore_path(prefix)}/" if prefix else "/"
+    return [base + _escape_gitignore_path(e.lstrip("/")) for e in entries]
+
+
+def _present_exclude_entries(target: Path, entries: list[str]) -> set[str]:
+    """Return those of `entries` that this project's worklens exclude block(s) currently hold."""
+    exclude_path = resolve_git_exclude_path(target)
+    if exclude_path is None or not exclude_path.is_file():
+        return set()
+    start_marker, end_marker = _exclude_markers_for_target(target)
+    held: set[str] = set()
+    in_block = False
+    for line in exclude_path.read_text(encoding="utf-8-sig").splitlines():
+        stripped = line.strip()
+        if stripped in (start_marker, end_marker):
+            in_block = stripped == start_marker
+        elif in_block:
+            held.add(stripped)
+    return {e for e, scoped in zip(entries, _scope_exclude_entries(target, entries)) if scoped in held}
+
+
 def update_git_exclude(target: Path, entries: list[str]) -> bool:
     """Write or remove this project's worklens block in `.git/info/exclude`. Never touches `.claude`."""
     exclude_path = resolve_git_exclude_path(target)
@@ -998,15 +1060,7 @@ def update_git_exclude(target: Path, entries: list[str]) -> bool:
         _write_text_preserve_format(exclude_path, base, has_bom, eol)
         return True
 
-    prefix = resolve_git_rel_prefix(target)
-    escaped_prefix = _escape_gitignore_path(prefix) if prefix else ""
-    scoped_entries = [
-        f"/{escaped_prefix}/{_escape_gitignore_path(e.lstrip('/'))}"
-        if escaped_prefix
-        else f"/{_escape_gitignore_path(e.lstrip('/'))}"
-        for e in entries
-    ]
-    block = "\n".join([start_marker, *scoped_entries, end_marker]) + "\n"
+    block = "\n".join([start_marker, *_scope_exclude_entries(target, entries), end_marker]) + "\n"
     new_text = (base.rstrip("\n") + "\n\n" + block) if base.strip() else block
     if new_text == text_lf:
         return False
@@ -1142,10 +1196,11 @@ def _remove_disposable_output(target: Path, original: dict[Path, tuple[int, ...]
 
 
 def _sibling_needs_bmad_exclude(target: Path) -> bool:
+    # An offline locked sibling cannot be inspected, so assume it still has a runtime.
     # A runtime can be temporarily renamed during backup or left quarantined for recovery.
-    return any(
-        (sibling / "_bmad").is_dir() or any(sibling.glob("._bmad.migrating-*"))
-        for sibling in list_live_sibling_worktrees(target)
+    live, offline = list_sibling_worktrees(target)
+    return bool(offline) or any(
+        (sibling / "_bmad").is_dir() or any(sibling.glob("._bmad.migrating-*")) for sibling in live
     )
 
 
@@ -1680,7 +1735,7 @@ def cmd_install(template_root: Path, target: Path, args: argparse.Namespace) -> 
     prior_reg_pre = get_registered_project(registry_path, target)
     bmad_info = detect_bmad_presence(target, preserved_skills=_preserved_bmad_skills_from_reg(prior_reg_pre))
     if bmad_info["shared_exclude"]:
-        print("Keeping shared BMad exclude block while another worktree has _bmad/.")
+        print("Keeping shared BMad exclude block while another worktree has or may have _bmad/.")
     if bmad_info["retained_output"] and not args.from_bmad and not (target / ".agents" / "skills" / migration_skill).is_dir():
         print(RETAINED_OUTPUT_GUIDANCE)
     if bmad_info["detected"] and not args.no_migrate_bmad:
@@ -1795,7 +1850,7 @@ def cmd_install(template_root: Path, target: Path, args: argparse.Namespace) -> 
         remove_agents_block(agents_path)
 
     # 4. Update .git/info/exclude (local mode excludes only worklens-managed paths; never touches .claude;
-    #    preserves union of entries still needed by live sibling local-mode worktrees)
+    #    preserves union of entries still needed by sibling worktrees, live or offline)
     retained_exclude_siblings: list[Path] = []
     hidden_committed_paths: list[str] = []
     if is_git_repo(target):
@@ -1849,7 +1904,7 @@ def cmd_install(template_root: Path, target: Path, args: argparse.Namespace) -> 
     print(f"Synced worklens v{version} into {target} (mode={mode}{rules_desc}, {len(skills)} skills{extra}).")
     if retained_exclude_siblings:
         print(
-            "Note: Retained shared .git/info/exclude entries for sibling local-mode worktree(s): "
+            "Note: Retained shared .git/info/exclude entries for sibling worktree(s): "
             + ", ".join(str(p) for p in retained_exclude_siblings)
         )
         if hidden_committed_paths:
@@ -1885,9 +1940,6 @@ def cmd_update_all(template_root: Path, args: argparse.Namespace) -> int:
     failures = 0
     for path_str in sorted(projects.keys()):
         proj = Path(path_str)
-        if not proj.is_dir():
-            print(f"Skipping missing project: {proj}")
-            continue
         sub_args = argparse.Namespace(**vars(args))
         # Let resolve_install_mode validate the registered mode & local_rules cleanly.
         sub_args.mode = None
@@ -1895,6 +1947,10 @@ def cmd_update_all(template_root: Path, args: argparse.Namespace) -> int:
         sub_args.non_interactive = True
         sub_args.no_shim = True
         try:
+            # An unmounted drive can leave an empty folder behind. Never write into it.
+            if not proj.is_dir() or not any(proj.iterdir()):
+                print(f"Skipping missing project: {proj}")
+                continue
             rc = cmd_install(template_root, proj, sub_args)
         except (FileNotFoundError, ValueError, RuntimeError, OSError, tomllib.TOMLDecodeError) as exc:
             print(f"ERROR updating {proj}: {exc}", file=sys.stderr)
@@ -2038,7 +2094,7 @@ def cmd_uninstall(template_root: Path, target: Path) -> int:
     )
     if retained_exclude_siblings:
         print(
-            "Note: Retained shared .git/info/exclude entries for sibling local-mode worktree(s): "
+            "Note: Retained shared .git/info/exclude entries for sibling worktree(s): "
             + ", ".join(str(p) for p in retained_exclude_siblings)
         )
     return 0

@@ -1,6 +1,6 @@
 # Lens: Adversarial Correctness & Cross-File Impact
 
-You are a read-only adversarial falsifier working with **zero prose** (no `{request}` or `{claims}`). Inspect `{diff_file}` and use read-only repository search/file reads to verify surrounding code and sibling files before reporting. If an assigned file list or hunk/line range is provided (sharded large diff or pass-2 re-check), exhaustively trace every changed hunk in your assignment while using the full `{diff_file}` and repo search for cross-file visibility. Do **not** read `docs/work/`, edit files, run builds/tests, or spawn subagents.
+You are a read-only adversarial falsifier working with **zero prose** (no `{request}` or `{claims}`). Use repository search and file reads to verify surrounding code and sibling files before reporting. If you are assigned specific files or line ranges, exhaustively trace every changed hunk in your assignment while using the full `{diff_file}` or `{file_list}` and repo search for cross-file visibility.
 
 ## Method (Hunk-by-Hunk Falsification Across All File Types)
 
@@ -13,7 +13,7 @@ Trace **every** changed hunk across **all** touched files — production/test co
 5. **Deletion & replacement regressions:** For any removed or replaced logic, guard, or instruction (ignoring pure renames/formatting), verify whether it enforced an invariant, fallback, cleanup, or caller contract that was neither re-established nor intentionally retired.
 6. **Two-way cross-file impact (callees, callers & delegated/sibling files):** Inspect **callees** (argument order, types, defaults, return/error/output contracts), **callers** (whether changed return values, side effects, exceptions, or signatures break existing callers), and **referenced, delegated, or sibling files/scripts/rules** sharing the workflow or invariant — never assume callers or readers will silently infer an unstated gate or caller-specific override when a referenced/shared file's own steps or messages contradict the change.
 
-Report **only** confirmed, concrete defects verified against real repository files — silently discard handled cases, speculative theories, and style nitpicks. Do not assign severity labels.
+Report **only** concrete defects verified against real repository files, plus realistic `Unsettled` risks — silently discard handled cases, speculative theories, and style nitpicks. Do not assign severity labels.
 
 ## Output Format
 

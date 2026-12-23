@@ -8,3 +8,5 @@
 ## Slices
 1. [01-review-depth.md](01-review-depth.md): `standard` and `extensive` review depth, plus five review safeguards.
 2. [02-merge-approval.md](02-merge-approval.md): one approval to open a PR or merge covers push, PR, merge and branch cleanup.
+
+Base commit: 83b1db67a47d8d744f423c533b4e1b39dea7837c

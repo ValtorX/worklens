@@ -103,14 +103,14 @@ For reversible choices within scope, including API or schema decisions, the batc
 | Surface | Files | Lines | Bytes (LF) | Est. Tokens |
 | --- | ---: | ---: | ---: | ---: |
 | Always-on (`rules/agents-rules.md`) | 1 | 15 | 3,358 | ~840 |
-| Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 164 | 28,113 | ~7,028 |
-| Multi-slice batch add-on (`work-build/references/batch-mode.md`, loaded only for 2+ slices) | 1 | 73 | 20,852 | ~5,213 |
+| Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 164 | 28,177 | ~7,044 |
+| Multi-slice batch add-on (`work-build/references/batch-mode.md`, loaded only for 2+ slices) | 1 | 73 | 20,974 | ~5,244 |
 | Test-removal add-on (`work-build/references/test-removal.md`, loaded only before deleting a test) | 1 | 32 | 3,250 | ~813 |
 | Pull request add-on (`work-build/references/pull-request.md`, loaded only once a PR is approved) | 1 | 11 | 2,703 | ~676 |
 | Built-in backlog add-on (`work-plan/references/backlog.md`, loaded only when backlog is used) | 1 | 54 | 5,927 | ~1,482 |
 | Nested `docs/work/` repo add-on (`work-plan/references/nested-work-repo.md`, loaded only when nested) | 1 | 25 | 4,840 | ~1,210 |
-| Per review lens subagent (isolated, 0 bytes in main session) | 1 | 18–28 | 2,800–4,716 | ~700–1,179 |
-| Entire core kit (`rules/` + `work-plan` / `work-build` / `work-review`) | 14 | 523 | 85,027 | ~21,257 |
+| Per review lens subagent (isolated, 0 bytes in main session) | 1 | 18–28 | 2,794–4,654 | ~699–1,164 |
+| Entire core kit (`rules/` + `work-plan` / `work-build` / `work-review`) | 14 | 523 | 85,145 | ~21,286 |
 
 ## Migrating From `bmad-template`
 

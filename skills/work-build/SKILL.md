@@ -55,7 +55,7 @@ Update the work file:
 
 ## Step 5: Commit
 
-- Repeat the Step 1 search for a leftover `WORKLENS-BREAK-CHECK` marker; never commit one.
+- Repeat the Step 1 search for a leftover `WORKLENS-BREAK-CHECK: <path>` comment; never commit one.
 - Refuse to commit or push code changes directly to `main`, `master`, or `develop`; never force-push.
 - Stage only this item's files by explicit path — never `git add -f` ignored paths — and create attribution-free local commit(s) (deferring commit message format to project conventions in `AGENTS.md` when specified):
   - Commit the requested change (plus any bug caused or exposed by it and, when `docs/work/` is not git-ignored in the outer repo and is not a nested Git checkout, the updated `docs/work/` file(s) — including `00-overview.md` when `Base commit:` was recorded — and any uncommitted moved-from `docs/work/_backlog/<slug>.md` deletion) as the main commit. If `docs/work/` is a nested Git checkout, commit and report its unpushed status per [../work-plan/references/nested-work-repo.md](../work-plan/references/nested-work-repo.md).

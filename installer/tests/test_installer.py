@@ -1107,7 +1107,7 @@ class WorklensInstallerTests(unittest.TestCase):
                 self.assertFalse((clean / "AGENTS.md").exists())
                 self.assertFalse((clean / ".agents").exists())
 
-                # update-all resilience: one missing dir + one downgrade-blocked repo + one healthy repo returns 1 while updating healthy repo.
+                # update-all resilience: one missing dir + one empty folder left by an unmounted drive + one downgrade-blocked repo + one healthy repo returns 1 while updating healthy repo.
                 healthy = tmp / "healthy"
                 blocked = tmp / "blocked"
                 healthy.mkdir()
@@ -1123,12 +1123,16 @@ class WorklensInstallerTests(unittest.TestCase):
                 )
                 reg_path = tmp / ".worklens" / "registry.json"
                 reg_data = json.loads(reg_path.read_text(encoding="utf-8"))
-                reg_data["projects"][str(tmp / "deleted-repo")] = {"mode": "committed"}
+                unmounted = tmp / "unmounted"
+                unmounted.mkdir()
+                for absent in (tmp / "deleted-repo", unmounted):
+                    reg_data["projects"][str(absent)] = {"mode": "committed"}
                 reg_path.write_text(json.dumps(reg_data), encoding="utf-8")
                 shutil.rmtree(healthy / ".agents" / "skills" / "work-plan")
                 with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                     rc_ua = wl_install.main(["--template-root", str(WORKLENS_ROOT), "update-all", "--no-shim"])
                 self.assertEqual(rc_ua, 1)
+                self.assertEqual(list(unmounted.iterdir()), [])
                 self.assertTrue((healthy / ".agents" / "skills" / "work-plan" / "SKILL.md").is_file())
 
             self.assertFalse((proj / ".agents" / "skills" / "work-build").exists())
@@ -1485,6 +1489,7 @@ class WorklensInstallerTests(unittest.TestCase):
                 # Unlocked and missing means deleted: Git calls it prunable and nothing is kept for it.
                 quiet(*local, "none", str(wt_a))
                 self.assertEqual(wl_install.run_git(wt_main, "worktree", "unlock", str(wt_b)).returncode, 0)
+                registry.unlink()
                 quiet("uninstall", str(wt_a))
                 self.assertNotIn("worklens", excluded())
 

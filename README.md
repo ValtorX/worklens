@@ -86,24 +86,31 @@ docs/work/
 
 Each branch work item uses minimal 4-field frontmatter (`id`, `type`, `status`, `created`) and four sections: **Request**, **Definition of Done**, **What Was Done & Why**, and **Verification & Review**. Starting a backlog item moves (never copies) the file from `_backlog/` into the new branch folder. If `docs/work/` is its own nested Git checkout (e.g. an ignored clone or linked records worktree), work records are committed inside `docs/work/` on its current branch (never `git add -f` in the outer repo), and unpushed commits or missing upstream are reported without guessing a remote.
 
+## Merge approval
+
+`work-build` commits locally and asks before opening or merging a PR. One approval covers the rest: push, PR, merge once green, then a switch to the updated target branch and removal of the local and remote feature branches. Green means checks passed (or local verification when the repo has none), no conflicts and no unresolved review feedback. Say "open it but don't merge" to stop earlier. If your repo publishes or deploys on merge, approving a PR leads to that too.
+
+The agent fixes failures within the original request and stops when a fix needs your decision. It never bypasses branch protection or required approvals, and it keeps branches that hold unmerged work.
+
 ## Batch decisions
 
-When building multiple items together, `work-build` checks the plan for human gates up front. You can authorize opening all planned PRs and separately authorize merging them after required checks. Declining merges leaves them pending while local work continues. Permissions apply only to the agreed batch, survive verified resumes in the same checkout via local Git metadata and expire at completion. Unexpected gates still require permission.
+When building multiple items together, `work-build` checks the plan for human gates up front. One choice covers push, PR, merge and cleanup for the whole batch. Declining leaves those actions pending while local work continues. Permissions apply only to the agreed batch, survive verified resumes in the same checkout via local Git metadata and expire at completion. Unexpected gates still require permission.
 
-For reversible choices within scope, including API or schema decisions, the batch implements its recommendation. The closing report lists numbered decisions, tradeoffs and alternatives. Reply with the numbers and desired changes to get reviewed, tested follow-up commits. Already merged work needs a corrective PR with fresh permission.
+For reversible choices within scope, including API or schema decisions, the batch implements its recommendation. The closing report lists numbered decisions, tradeoffs and alternatives. Reply with the numbers and desired changes to get reviewed, tested follow-up commits. Already merged work needs a corrective PR with a fresh approval, which again covers the whole sequence.
 
 ## Measured Instruction Footprint (`v0.5.0`)
 
 | Surface | Files | Lines | Bytes (LF) | Est. Tokens |
 | --- | ---: | ---: | ---: | ---: |
 | Always-on (`rules/agents-rules.md`) | 1 | 15 | 3,358 | ~840 |
-| Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 164 | 27,947 | ~6,987 |
-| Multi-slice batch add-on (`work-build/references/batch-mode.md`, loaded only for 2+ slices) | 1 | 73 | 20,362 | ~5,090 |
+| Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 164 | 28,113 | ~7,028 |
+| Multi-slice batch add-on (`work-build/references/batch-mode.md`, loaded only for 2+ slices) | 1 | 73 | 20,852 | ~5,213 |
 | Test-removal add-on (`work-build/references/test-removal.md`, loaded only before deleting a test) | 1 | 32 | 3,250 | ~813 |
+| Pull request add-on (`work-build/references/pull-request.md`, loaded only once a PR is approved) | 1 | 11 | 2,703 | ~676 |
 | Built-in backlog add-on (`work-plan/references/backlog.md`, loaded only when backlog is used) | 1 | 54 | 5,927 | ~1,482 |
 | Nested `docs/work/` repo add-on (`work-plan/references/nested-work-repo.md`, loaded only when nested) | 1 | 25 | 4,840 | ~1,210 |
 | Per review lens subagent (isolated, 0 bytes in main session) | 1 | 18–28 | 2,800–4,716 | ~700–1,179 |
-| Entire core kit (`rules/` + `work-plan` / `work-build` / `work-review`) | 13 | 512 | 81,668 | ~20,417 |
+| Entire core kit (`rules/` + `work-plan` / `work-build` / `work-review`) | 14 | 523 | 85,027 | ~21,257 |
 
 ## Migrating From `bmad-template`
 

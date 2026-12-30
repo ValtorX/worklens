@@ -45,5 +45,5 @@ uv run --no-project --python 3.12 python -B -m unittest discover -s skills\azure
   - Commit messages and PR titles/descriptions must carry no AI attribution (no `Co-Authored-By` for a model or agent, no model/harness name, no "Generated with ..." line).
 - **Secrets:** Never commit a secret (PAT, password, token, client secret, or credentialed connection string).
 - **Toolchain:** `git` and `uv` are on `PATH`. Run ad-hoc Python with `uv run --no-project --python 3.12 python -B ...`, not a system `python`, and leave no `__pycache__`.
-- **Git worktrees:** On Windows, pass `git -c core.longpaths=true worktree add <path> <rev>` and set `git config core.longpaths true` inside it. Run `worklens-sync` in new worktrees without tracked `worklens` (except a nested `docs/work/`).
+- **Git worktrees:** On Windows, pass `git -c core.longpaths=true worktree add <path> <rev>` and set `git config core.longpaths true` inside it. Run `worklens-sync` in new worktrees without tracked `worklens` (except a nested `docs/work/` or temporary batch slice worktree).
 <!-- worklens:end -->

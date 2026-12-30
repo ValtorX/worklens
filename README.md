@@ -96,21 +96,26 @@ The agent fixes failures within the original request and stops when a fix needs 
 
 When building multiple items together, `work-build` checks the plan for human gates up front. One choice covers push, PR, merge and cleanup for the whole batch. Declining leaves those actions pending while local work continues. Permissions apply only to the agreed batch, survive verified resumes in the same checkout via local Git metadata and expire at completion. Unexpected gates still require permission.
 
+When independent slices can benefit from parallel work, preflight proposes a concurrency limit and explains which slices can overlap and why. Accept, choose another limit or stay sequential. For example, if 03 needs 01, it can start as soon as 01 integrates while 02 is still running. Without useful overlap the batch stays sequential without an extra question.
+
+Builds, reviews and fixes run in isolated worktrees. The coordinator respects routing rules and available provider capacity, can reduce concurrency within your limit, and integrates and rechecks one slice at a time. The final whole-branch review still runs.
+
 For reversible choices within scope, including API or schema decisions, the batch implements its recommendation. The closing report lists numbered decisions, tradeoffs and alternatives. Reply with the numbers and desired changes to get reviewed, tested follow-up commits. Already merged work needs a corrective PR with a fresh approval, which again covers the whole sequence.
 
-## Measured Instruction Footprint (`v0.6.0`)
+## Measured Instruction Footprint (working tree)
 
 | Surface | Files | Lines | Bytes (LF) | Est. Tokens |
 | --- | ---: | ---: | ---: | ---: |
-| Always-on (`rules/agents-rules.md`) | 1 | 15 | 3,358 | ~840 |
-| Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 164 | 28,177 | ~7,044 |
-| Multi-slice batch add-on (`work-build/references/batch-mode.md`, loaded only for 2+ slices) | 1 | 73 | 20,974 | ~5,244 |
+| Always-on (`rules/agents-rules.md`) | 1 | 15 | 3,392 | ~848 |
+| Single-item `.NET` run (`agents-rules` + `work-build` + `dotnet.md` + `work-review`) | 4 | 164 | 28,215 | ~7,054 |
+| Multi-slice batch add-on (`work-build/references/batch-mode.md`, loaded only for 2+ slices) | 1 | 83 | 23,404 | ~5,851 |
+| Parallel execution and recovery (`work-build/references/parallel-slices.md`) | 1 | 21 | 5,077 | ~1,269 |
 | Test-removal add-on (`work-build/references/test-removal.md`, loaded only before deleting a test) | 1 | 32 | 3,250 | ~813 |
 | Pull request add-on (`work-build/references/pull-request.md`, loaded only once a PR is approved) | 1 | 11 | 2,703 | ~676 |
 | Built-in backlog add-on (`work-plan/references/backlog.md`, loaded only when backlog is used) | 1 | 54 | 5,927 | ~1,482 |
 | Nested `docs/work/` repo add-on (`work-plan/references/nested-work-repo.md`, loaded only when nested) | 1 | 25 | 4,840 | ~1,210 |
 | Per review lens subagent (isolated, 0 bytes in main session) | 1 | 18–28 | 2,794–4,654 | ~699–1,164 |
-| Entire core kit (`rules/` + `work-plan` / `work-build` / `work-review`) | 14 | 523 | 85,145 | ~21,286 |
+| Entire core kit (`rules/` + `work-plan` / `work-build` / `work-review`) | 15 | 554 | 92,690 | ~23,173 |
 
 ## Migrating From `bmad-template`
 

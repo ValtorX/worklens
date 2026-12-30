@@ -102,7 +102,7 @@ Builds, reviews and fixes run in isolated worktrees. The coordinator respects ro
 
 For reversible choices within scope, including API or schema decisions, the batch implements its recommendation. The closing report lists numbered decisions, tradeoffs and alternatives. Reply with the numbers and desired changes to get reviewed, tested follow-up commits. Already merged work needs a corrective PR with a fresh approval, which again covers the whole sequence.
 
-## Measured Instruction Footprint (working tree)
+## Measured Instruction Footprint (`v0.6.1`)
 
 | Surface | Files | Lines | Bytes (LF) | Est. Tokens |
 | --- | ---: | ---: | ---: | ---: |

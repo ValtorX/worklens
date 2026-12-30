@@ -76,6 +76,13 @@ class WorklensInstallerTests(unittest.TestCase):
             # All 4 managed skills installed, unmanaged skill & docs/work untouched, zero state file or .claude/.
             for skill in ("work-plan", "work-build", "work-review", "azure-devops-sync"):
                 self.assertTrue((proj / ".agents" / "skills" / skill / "SKILL.md").is_file(), msg=skill)
+            batch_refs = Path("work-build/references")
+            installed = proj / ".agents" / "skills" / batch_refs
+            self.assertIn("](parallel-slices.md)", (installed / "batch-mode.md").read_text(encoding="utf-8"))
+            self.assertEqual(
+                (installed / "parallel-slices.md").read_text(encoding="utf-8"),
+                (WORKLENS_ROOT / "skills" / batch_refs / "parallel-slices.md").read_text(encoding="utf-8"),
+            )
             self.assertFalse((proj / ".agents" / "skills" / "work-migrate-bmad").exists())
             self.assertTrue((unmanaged / "SKILL.md").is_file())
             self.assertTrue(work_doc.is_file())
